@@ -62,7 +62,7 @@ jobs:
       - name: Validate plugin
         run: node scripts/validate-plugin.mjs
       - name: Test plugin
-        run: node --test plugin/test
+        run: node --test plugin/test/client.test.js plugin/test/host.test.js plugin/test/plan.test.js plugin/test/state.test.js plugin/test/upstream.test.js
       - name: Create plugin archive
         run: |
           set -euo pipefail

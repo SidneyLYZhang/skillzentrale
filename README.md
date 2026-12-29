@@ -238,7 +238,7 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
 node scripts/validate-plugin.mjs
-node --test plugin/test
+node --test plugin/test/client.test.js plugin/test/host.test.js plugin/test/plan.test.js plugin/test/state.test.js plugin/test/upstream.test.js
 ```
 
 CI 在 Windows、Ubuntu、macOS 上运行这些检查。Release 工作在版本标签 `v*` 或手动触发时构建六个目标并附加插件 ZIP 与 `SHA256SUMS`。测试边界见 [docs/SEAMS.md](docs/SEAMS.md)。

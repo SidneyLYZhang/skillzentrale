@@ -34,4 +34,4 @@ jobs:
       - name: Validate DSH plugin package
         run: node scripts/validate-plugin.mjs
       - name: Test DSH plugin
-        run: node --test plugin/test
+        run: node --test plugin/test/client.test.js plugin/test/host.test.js plugin/test/plan.test.js plugin/test/state.test.js plugin/test/upstream.test.js

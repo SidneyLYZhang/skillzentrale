@@ -236,7 +236,7 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
 node scripts/validate-plugin.mjs
-node --test plugin/test
+node --test plugin/test/client.test.js plugin/test/host.test.js plugin/test/plan.test.js plugin/test/state.test.js plugin/test/upstream.test.js
 ```
 
 CI runs these checks on Windows, Ubuntu, and macOS. Release builds run for tags matching `v*` or by manual dispatch and build six native targets plus a platform-independent plugin ZIP with `SHA256SUMS`. Test boundaries are documented in [docs/SEAMS.md](docs/SEAMS.md).
