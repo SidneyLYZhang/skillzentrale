@@ -36,9 +36,12 @@ window.__ModuleLoader__.load({
               headers: { 'content-type': 'application/json', 'x-skillzentrale-action': 'create' },
               body: JSON.stringify({ sessionId: session.sessionId, locale: localeId, allowCached }),
             });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const payload = await response.json().catch(() => null);
+            const text = payload?.result?.text;
+            if (!response.ok || typeof text !== 'string' || !text.trim()) throw new Error(`HTTP ${response.status}`);
+            session.input?.notify?.(text);
           } catch {
-            session.input?.notify?.('error', t('notice.requestFailed'));
+            session.input?.notify?.(t('notice.requestFailed'));
           }
         }
 

@@ -204,8 +204,19 @@ export function createHostPlugin(ctx, config = {}, defineTool = (tool) => tool, 
       return json({ ok: false, code: 'CROSS_ORIGIN_FORBIDDEN' }, 403);
     }
     if (!peer || peer.principal?.kind !== 'owner') return json({ ok: false, code: 'OWNER_AUTH_REQUIRED' }, 403);
-    const raw = await request.text();
-    if (Buffer.byteLength(raw, 'utf8') > 4096) return json({ ok: false, code: 'BODY_TOO_LARGE' }, 413);
+    const declared = Number(request.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > 4096) return json({ ok: false, code: 'BODY_TOO_LARGE' }, 413);
+    const chunks = [];
+    let received = 0;
+    if (request.body) {
+      for await (const chunk of request.body) {
+        const bytes = typeof chunk === 'string' ? Buffer.byteLength(chunk, 'utf8') : chunk.byteLength;
+        received += bytes;
+        if (received > 4096) return json({ ok: false, code: 'BODY_TOO_LARGE' }, 413);
+        chunks.push(Buffer.from(chunk));
+      }
+    }
+    const raw = Buffer.concat(chunks).toString('utf8');
     let body;
     try { body = JSON.parse(raw); } catch { return json({ ok: false, code: 'INVALID_JSON' }, 400); }
     const sessionId = body?.sessionId;

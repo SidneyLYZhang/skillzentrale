@@ -84,6 +84,11 @@ test('authenticated Host transport creates gated localized Sessions without send
     assert.deepEqual((await firstAgent.providerFactory().list()).map((skill) => skill.name), ['grill-with-docs']);
     assert.equal(plugin.runtime.names('new-session-1')[0], 'grill-with-docs');
     listeners.get('turn/end')({ agent: firstAgent, status: 'completed' });
+    assert.deepEqual((await firstAgent.providerFactory().list()).map((skill) => skill.name), ['grill-with-docs']);
+    await listeners.get('agent/pre-step')({ agent: firstAgent }, async () => ({
+      kind: 'accept', messages: [{ source: { kind: 'skill-invocation', name: 'grill-with-docs', form: 'instructions' } }],
+    }));
+    listeners.get('turn/end')({ agent: firstAgent, status: 'completed' });
     assert.deepEqual((await firstAgent.providerFactory().list()).map((skill) => skill.name), ['grill-with-docs', 'implement']);
     const decision = await listeners.get('agent/pre-step')({ agent: firstAgent }, async () => ({
       kind: 'accept', messages: [{ source: { kind: 'skill-invocation', name: 'implement', form: 'instructions' } }],

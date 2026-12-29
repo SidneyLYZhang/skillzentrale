@@ -6,9 +6,13 @@ import { Script, createContext } from 'node:vm';
 test('actual create commands and cached action localize live and send locale without auto prompt', async () => {
   let definition;
   const requests = [];
+  const notices = [];
   const sandbox = {
     window: { __ModuleLoader__: { load(value) { definition = value; } } },
-    fetch: async (url, init) => { requests.push({ url, ...init, body: JSON.parse(init.body) }); return { ok: true, status: 200 }; },
+    fetch: async (url, init) => {
+      requests.push({ url, ...init, body: JSON.parse(init.body) });
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: { text: `receipt-${requests.length}` } }) };
+    },
   };
   new Script(readFileSync(new URL('../client.js', import.meta.url), 'utf8')).runInContext(createContext(sandbox));
   assert.equal(definition.id, 'local.skillzentrale.dsh');
@@ -40,8 +44,8 @@ test('actual create commands and cached action localize live and send locale wit
   assert.equal(create.label(), 'Skillzentrale：创建技能');
   assert.match(create.description(), /引导式技能创建会话/);
   assert.equal(cached.label(), 'Skillzentrale：使用缓存创建技能');
-  await create.ui.run({ sessionId: 'caller' });
-  await cached.ui.run({ sessionId: 'caller' });
+  await create.ui.run({ sessionId: 'caller', input: { notify(value) { notices.push(value); } } });
+  await cached.ui.run({ sessionId: 'caller', input: { notify(value) { notices.push(value); } } });
   assert.equal(requests.length, 2);
   assert.equal(requests[0].url, '/skillzentrale/create');
   assert.equal(requests[0].method, 'POST');
@@ -50,4 +54,5 @@ test('actual create commands and cached action localize live and send locale wit
   assert.equal(requests[0].body.allowCached, false);
   assert.equal(requests[1].body.allowCached, true);
   assert.equal(requests.every((item) => !('prompt' in item.body)), true);
+  assert.deepEqual(notices, ['receipt-1', 'receipt-2']);
 });

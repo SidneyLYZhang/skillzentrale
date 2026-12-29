@@ -26,7 +26,7 @@ export class CreationRuntime {
 
   registerSession(sessionId, metadata) {
     if (this.sessions.has(sessionId)) throw Object.assign(new Error('session already registered'), { code: 'DUPLICATE_SESSION' });
-    this.sessions.set(sessionId, { stage: 'grill', metadata });
+    this.sessions.set(sessionId, { stage: 'grill', metadata, grillInvoked: false });
     this.emit();
   }
 
@@ -37,7 +37,7 @@ export class CreationRuntime {
 
   onTurnEnd(sessionId, event) {
     const state = this.sessions.get(sessionId);
-    if (!state || state.stage !== 'grill' || !turnCompleted(event)) return false;
+    if (!state || state.stage !== 'grill' || !state.grillInvoked || !turnCompleted(event)) return false;
     state.stage = 'implement';
     this.emit();
     return true;
@@ -45,12 +45,18 @@ export class CreationRuntime {
 
   onDecision(sessionId, messages = []) {
     const state = this.sessions.get(sessionId);
-    if (!state || state.stage !== 'implement') return false;
-    const invoked = messages.some((message) =>
+    if (!state || !['grill', 'implement'].includes(state.stage)) return false;
+    const invoked = (name) => messages.some((message) =>
       message?.source?.kind === 'skill-invocation' &&
-      message.source.name === 'implement' &&
+      message.source.name === name &&
       message.source.form === 'instructions');
-    if (!invoked) return false;
+    if (state.stage === 'grill') {
+      if (!invoked('grill-with-docs')) return false;
+      if (state.grillInvoked) return false;
+      state.grillInvoked = true;
+      return true;
+    }
+    if (!invoked('implement')) return false;
     state.stage = 'writing';
     this.emit();
     return true;

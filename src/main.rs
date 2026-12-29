@@ -586,7 +586,16 @@ fn safe_name(name: &str) -> Result<()> {
     }
     Ok(())
 }
-fn collect_files(root: &Path, current: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+const MAX_SOURCE_FILES: usize = 10_000;
+const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_SOURCE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn collect_files(
+    root: &Path,
+    current: &Path,
+    out: &mut Vec<(String, Vec<u8>)>,
+    total_bytes: &mut u64,
+) -> Result<()> {
     let rd = fs::read_dir(current).map_err(|e| CliError {
         code: "SKILL_READ_FAILED",
         message: format!("{}: {e}", current.display()),
@@ -614,8 +623,22 @@ fn collect_files(root: &Path, current: &Path, out: &mut Vec<(String, Vec<u8>)>) 
             );
         }
         if meta.is_dir() {
-            collect_files(root, &path, out)?;
+            collect_files(root, &path, out, total_bytes)?;
         } else if meta.is_file() {
+            if out.len() >= MAX_SOURCE_FILES {
+                return err("SOURCE_FILES_LIMIT", "Skill source exceeds 10000 files");
+            }
+            let size = meta.len();
+            if size > MAX_SOURCE_FILE_BYTES {
+                return err(
+                    "SOURCE_FILE_TOO_LARGE",
+                    "A skill source file exceeds 16 MiB",
+                );
+            }
+            *total_bytes = total_bytes.saturating_add(size);
+            if *total_bytes > MAX_SOURCE_BYTES {
+                return err("SOURCE_SIZE_LIMIT", "Skill source exceeds 64 MiB");
+            }
             let rel = path.strip_prefix(root).map_err(|_| CliError {
                 code: "UNSAFE_SOURCE",
                 message: "Path escaped the skill directory".into(),
@@ -654,7 +677,8 @@ fn hash_dir(root: &Path) -> Result<String> {
         );
     }
     let mut files = Vec::new();
-    collect_files(root, root, &mut files)?;
+    let mut total_bytes = 0u64;
+    collect_files(root, root, &mut files, &mut total_bytes)?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut h = Sha256::new();
     for (rel, bytes) in files {
@@ -1021,13 +1045,19 @@ fn write_lock(env: &Env, scope: Scope, lock: &LockFile) -> Result<()> {
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent).map_err(ioerr("STATE_WRITE_FAILED"))?;
     }
-    let tmp = p.with_extension("json.tmp");
+    let tmp = p.with_extension(format!("json.tmp-{}", std::process::id()));
     fs::write(&tmp, serde_json::to_vec_pretty(lock).unwrap())
         .map_err(ioerr("STATE_WRITE_FAILED"))?;
-    if p.exists() {
-        fs::remove_file(&p).map_err(ioerr("STATE_WRITE_FAILED"))?;
-    }
-    fs::rename(&tmp, &p).map_err(ioerr("STATE_WRITE_FAILED"))
+    // Rename replaces the old file without deleting it first, preserving the
+    // previously committed lock when replacement fails.
+    fs::rename(&tmp, &p).map_err(|error| {
+        let _ = fs::remove_file(&tmp);
+        CliError {
+            code: "STATE_WRITE_FAILED",
+            message: error.to_string(),
+            exit: 1,
+        }
+    })
 }
 
 #[derive(Debug, Serialize, Clone)]

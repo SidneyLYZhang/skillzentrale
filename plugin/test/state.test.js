@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { CreationRuntime } from '../lib/state.js';
 import { skillNames, skillText } from './helpers.js';
 
-test('creation stages advance only on completed turn and real implement invocation', async () => {
+test('creation stages require a real grill invocation, completed turn, then a real implement invocation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'skillzentrale-state-'));
   const skills = Object.fromEntries(skillNames.map((name) => [name, {
     sha256: 'a'.repeat(64), description: `Test ${name} workflow. Trigger when ${name} is needed.`,
@@ -21,6 +21,10 @@ test('creation stages advance only on completed turn and real implement invocati
     runtime.registerSession('s1', { directory: root, commit: 'a'.repeat(40), digest: 'b'.repeat(64), skills });
     assert.deepEqual(runtime.names('s1'), ['grill-with-docs']);
     assert.equal(runtime.onTurnEnd('s1', { status: 'cancelled' }), false);
+    assert.equal(runtime.onTurnEnd('s1', { status: 'completed' }), false);
+    assert.deepEqual(runtime.names('s1'), ['grill-with-docs']);
+    assert.equal(runtime.onDecision('s1', [{ source: { kind: 'skill-invocation', name: 'grill-with-docs' } }]), false);
+    assert.equal(runtime.onDecision('s1', [{ source: { kind: 'skill-invocation', name: 'grill-with-docs', form: 'instructions' } }]), true);
     assert.equal(runtime.onTurnEnd('s1', { status: 'completed' }), true);
     assert.deepEqual(runtime.names('s1'), ['grill-with-docs', 'implement']);
     assert.equal(runtime.onDecision('s1', [{ source: { kind: 'skill-invocation', name: 'implement' } }]), false);
