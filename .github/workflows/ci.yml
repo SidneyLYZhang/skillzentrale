@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-and-plugin:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Lint Rust
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Test Rust
+        run: cargo test --all-targets --all-features
+      - name: Build Rust release
+        run: cargo build --release
+      - name: Validate DSH plugin package
+        run: node scripts/validate-plugin.mjs
+      - name: Test DSH plugin
+        run: node --test plugin/test

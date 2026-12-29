@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  binaries:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, ext: .exe }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, ext: '' }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, ext: '' }
+          - { os: macos-15, target: aarch64-apple-darwin, ext: '' }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, ext: '' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package release archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BINARY: ${{ matrix.ext }}
+        run: |
+          set -euo pipefail
+          name="skillzentrale-${TARGET}"
+          mkdir -p "dist/${name}"
+          cp "target/${TARGET}/release/skillzentrale${BINARY}" "dist/${name}/skillzentrale${BINARY}"
+          cp README.en.md LICENSE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skillzentrale-${{ matrix.target }}
+          path: dist/skillzentrale-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  plugin:
+    name: DSH plugin archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate plugin
+        run: node scripts/validate-plugin.mjs
+      - name: Test plugin
+        run: node --test plugin/test
+      - name: Create plugin archive
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          (cd plugin && zip -qr ../dist/skillzentrale-dsh-plugin.zip . -x 'tests/*' './tests/*' 'test/*' './test/*' 'node_modules/*' './node_modules/*' '*.test.mjs' './*.test.mjs' '*.test.js' './*.test.js')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skillzentrale-dsh-plugin
+          path: dist/skillzentrale-dsh-plugin.zip
+          if-no-files-found: error
+
+  checksums:
+    name: SHA-256 checksums
+    needs: [binaries, plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Hash release assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp artifacts/* dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
+  github-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: checksums
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

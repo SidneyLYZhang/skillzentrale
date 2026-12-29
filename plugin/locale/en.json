@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Skillzentrale",
+    "description": "Manage local skills for supported agents with shared storage and safe directory links. Inspect availability, plan and apply changes, and start a guided skill-creation session using the latest pinned upstream workflows. Agent tools cannot redirect skill roots or purge shared content.",
+    "detail": "docs/DETAIL.md"
+  }
+}

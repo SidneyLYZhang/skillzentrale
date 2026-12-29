@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-label="一个共享技能目录连接多个 Agent">
+  <rect width="640" height="360" fill="#f4f1ea"/>
+  <rect x="52" y="138" width="164" height="88" rx="16" fill="#416b74"/>
+  <path d="M254 182h112M366 182c0-84 74-84 74-84M366 182c0 84 74 84 74 84M366 182h74" fill="none" stroke="#c96843" stroke-width="6" stroke-linecap="round"/>
+  <g fill="#c96843"><circle cx="476" cy="98" r="24"/><circle cx="476" cy="182" r="24"/><circle cx="476" cy="266" r="24"/></g>
+  <g fill="#f4f1ea"><rect x="480" y="72" width="8" height="52" rx="3"/><rect x="480" y="156" width="8" height="52" rx="3"/><rect x="480" y="240" width="8" height="52" rx="3"/></g>
+</svg>
