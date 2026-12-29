@@ -49,8 +49,11 @@ export function createHostPlugin(ctx, config = {}, defineTool = (tool) => tool, 
   const attached = new Map();
   const owned = [];
   const disposer = (value) => { if (typeof value === 'function') owned.push(value); return value; };
-  const callerCwd = (agent) => {
-    try { return service(ctx, 'workingDirectory')?.get?.(agent?.session); } catch { return undefined; }
+  const callerAgent = (exec) => exec.agent ?? service(ctx, 'agents')?.currentInitiator?.();
+  const callerCwd = (agent, exec) => {
+    if (typeof exec.host?.cwd === 'string' && exec.host.cwd) return exec.host.cwd;
+    if (!agent?.session) return undefined;
+    try { return service(ctx, 'workingDirectory')?.get?.(agent.session); } catch { return undefined; }
   };
 
   const parameters = {
@@ -75,7 +78,7 @@ export function createHostPlugin(ctx, config = {}, defineTool = (tool) => tool, 
     output: { schema: { type: 'json' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
       if (!QUERY_ACTIONS.includes(args?.action)) throw Object.assign(new Error('unsupported query action'), { code: 'UNSUPPORTED_ACTION' });
-      return execute(binary, buildQueryArgs(args.action, args), { signal: exec.signal, timeoutMs, cwd: callerCwd(exec.agent) });
+      return execute(binary, buildQueryArgs(args.action, args), { signal: exec.signal, timeoutMs, cwd: callerCwd(callerAgent(exec), exec) });
     },
   })));
 
@@ -87,7 +90,7 @@ export function createHostPlugin(ctx, config = {}, defineTool = (tool) => tool, 
     output: { schema: { type: 'json' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
       const { action, operation, expectedPlanHash, confirm, ...input } = args ?? {};
-      const cwd = callerCwd(exec.agent);
+      const cwd = callerCwd(callerAgent(exec), exec);
       if (action === 'plan') return planMutation(operation, input, { binary, execute, signal: exec.signal, timeoutMs, cwd });
       if (action === 'apply') return applyMutation(operation, input, {
         expectedPlanHash, confirm,

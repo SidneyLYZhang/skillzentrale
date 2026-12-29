@@ -44,8 +44,8 @@ test('actual create commands and cached action localize live and send locale wit
   assert.equal(create.label(), 'Skillzentrale：创建技能');
   assert.match(create.description(), /引导式技能创建会话/);
   assert.equal(cached.label(), 'Skillzentrale：使用缓存创建技能');
-  await create.ui.run({ sessionId: 'caller', input: { notify(value) { notices.push(value); } } });
-  await cached.ui.run({ sessionId: 'caller', input: { notify(value) { notices.push(value); } } });
+  await create.ui.run({ sessionId: 'caller', input: { notify(...value) { notices.push(value); } } });
+  await cached.ui.run({ sessionId: 'caller', input: { notify(...value) { notices.push(value); } } });
   assert.equal(requests.length, 2);
   assert.equal(requests[0].url, '/skillzentrale/create');
   assert.equal(requests[0].method, 'POST');
@@ -54,5 +54,5 @@ test('actual create commands and cached action localize live and send locale wit
   assert.equal(requests[0].body.allowCached, false);
   assert.equal(requests[1].body.allowCached, true);
   assert.equal(requests.every((item) => !('prompt' in item.body)), true);
-  assert.deepEqual(notices, ['receipt-1', 'receipt-2']);
+  assert.deepEqual(notices, [['info', 'receipt-1'], ['info', 'receipt-2']]);
 });

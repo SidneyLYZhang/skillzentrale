@@ -14,6 +14,10 @@ English: [README.en.md](README.en.md)
 
 完整设计见 [docs/SPEC.md](docs/SPEC.md)。
 
+## 完整手册
+
+[中文 Wiki](docs/wiki/zh/installation.md) · [English Wiki](docs/wiki/en/installation.md)。安装指南从 Release 下载开始；命令行参考、插件安装、入门、详解和排障均提供中英文对应页面。
+
 ## 先决条件
 
 - Rust 工具链；本项目在 Rust `1.101.0` 上开发和验证，`rustc` 与 `cargo` 需可用。
@@ -219,7 +223,7 @@ CLI 没有创建命令；创建入口在 DSH 中。流程保留用户明确确�
 - **插件没有出现**：检查 DSH 版本、bundle 安装结果、Plugins 页的诊断和本地插件目录绝对路径。
 - **插件命令菜单未切换语言**：确认 DSH 当前语言设置；插件元数据由 DSH 语言资源解析，命令菜单由 Client 语言服务订阅更新。未知语言按设计回退英文。
 - **技能创建显示网络或提交冲突**：查看返回的错误代码，确认 GitHub 可访问；不要绕过哈希或 TLS 检查。离线复用旧缓存必须另做明确确认。
-- **自定义 Agent 路径**：首版内置 13 个适配器与通用 `.agents/skills`，尚未提供自定义 Agent 配置入口；不要用猜测的符号链接绕过 `UNKNOWN_AGENT`。
+- **自定义 Agent 路径**：用 `skillzentrale agent add my-agent --name "My Agent" --global-root .my-agent/skills --command my-agent` 添加定义；`agent remove my-agent` 在仍有受管链接时会拒绝。
 - **创建会话成功但技能未开放**：读取回执中的 Session ID 与失败阶段。不要重复盲发 `/skillzentrale-create`；先检查当前会话的技能目录和诊断。
 
 ## 卸载

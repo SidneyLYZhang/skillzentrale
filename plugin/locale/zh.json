@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Skillzentrale",
-    "description": "管理受支持 Agent 的本地技能，共享实体并使用安全的目录链接。查询可用性、先计划再应用修改，并通过固定到最新提交的上游工作流启动引导式技能创建会话。Agent 工具不能改址技能根目录或清除共享实体。",
+    "title": "Skillzentrale 本地技能管理",
+    "description": "查看受支持 Agent，通过明确计划管理共享本地技能，并用刚校验的最新上游工作流启动引导式技能创建会话；技能根改址与共享实体清除只由 CLI 执行。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

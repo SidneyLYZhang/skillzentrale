@@ -221,7 +221,7 @@ fn adopt_deduplicates_and_rejects_conflicting_content() {
     assert_eq!(code, 0, "{again}");
     assert_eq!(again["result"]["already_managed"], true);
 
-    let other = home.path().join(".qwen/skills");
+    let other = home.path().join(".claude/skills");
     skill(&other, "demo", "Different bytes");
     let (code, conflict) = run(
         home.path(),
@@ -231,7 +231,7 @@ fn adopt_deduplicates_and_rejects_conflicting_content() {
             "adopt",
             "demo",
             "--from-agent",
-            "qwen-code",
+            "claude-code",
             "--global",
             "--yes",
             "--json",

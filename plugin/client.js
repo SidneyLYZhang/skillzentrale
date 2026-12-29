@@ -39,9 +39,9 @@ window.__ModuleLoader__.load({
             const payload = await response.json().catch(() => null);
             const text = payload?.result?.text;
             if (!response.ok || typeof text !== 'string' || !text.trim()) throw new Error(`HTTP ${response.status}`);
-            session.input?.notify?.(text);
+            session.input?.notify?.('info', text);
           } catch {
-            session.input?.notify?.(t('notice.requestFailed'));
+            session.input?.notify?.('error', t('notice.requestFailed'));
           }
         }
 

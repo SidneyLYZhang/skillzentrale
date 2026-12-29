@@ -1,15 +1,69 @@
 # Skillzentrale DSH plugin
 
-This local bundle adds local skill management tools and a thin bilingual Client companion. It requires the Rust `skillzentrale` binary on `PATH`, or a `binaryPath` in this plugin row's configuration. No npm dependencies or install scripts are needed.
+Skillzentrale adds local skill management to DeepSeek Harness. The Host half owns tools, validation, state and Session creation; the thin Client half contributes localized commands and displays the Host receipt. It never exposes skill-root redirection or shared-entity deletion to an Agent.
 
-Use Plugins > Add plugin to install this directory, then enable its row and verify tools and skills in a new session. The guide is in the repository documentation. Agent tools never expose `agent redirect` or `--purge`.
+## Features
 
-## Localized creation commands
+- Read local Agent and skill inventory and run link diagnostics.
+- Produce a change plan, then apply the exact reviewed plan by hash and explicit confirmation.
+- Create a dedicated skill-creation Session from the newest verified `mattpocock/skills` workflows without sending a prompt on your behalf.
+- Provide live English and Chinese command labels/descriptions and localized results using DSH's active locale.
 
-The menu rows `/skillzentrale-create` and `/skillzentrale-create-cached` are Client command contributions. Their labels and descriptions use the live DSH locale (`en` or `zh`, with the locale service's English fallback), so changing Settings > General updates the next menu pass without reloading.
+## Requirements and installation
 
-The action sends a same-origin authenticated request to `/skillzentrale/create`. The authenticated Host route validates a JSON body of at most 4096 bytes, an owner peer, a same-origin request, and the `X-Skillzentrale-Action: create` header. It resolves the calling Agent by session ID and runs an internal Host transport command only for that request. That command is registered transiently under the different internal name `skillzentrale-create-run`, so it does not occupy the public command name or become a permanently visible fixed-English row. The Host result text is English for `en` and Chinese for `zh` and also contains a machine-readable JSON receipt.
+- DSH `0.4.0-rc.1` (declared as `engines.dsh: ^0.4.0-rc.1`).
+- The Rust CLI `skillzentrale` on `PATH`, or `binaryPath` in this plugin row's configuration. No npm dependencies or install scripts are required.
+- Install from **Plugins → Add plugin → local directory** (or unzip the Release plugin archive and select that directory). Enable the row, then open a new Session. Do not add obsolete `dsh.meta`, `dsh-plugin.json` or host-descriptor files; the installed DSH 0.4 contract uses the bundle manifest, `engines.dsh`, locale metadata, icon and `meta.detail`.
 
-Neither the Client action nor the Host route sends a model prompt or invokes `/grill-with-docs` or `/implement`. The user opens the returned Session and personally sends those skills. Offline reuse is a separate explicit user action: `/skillzentrale-create-cached` sends `allowCached: true`; it is never the default.
+## Usage
 
-The thin Client does not create a settings page or a management panel. Host-only environments without `webServer` keep the management tools but do not get the HTTP-backed creation action. DSH does not let a third-party Client contribution hide or relabel arbitrary Host command rows; this design avoids that limitation by not registering a permanent public Host command row with the user-facing name. Actual installation and visual verification in the running DSH application are still required before claiming that end-to-end UI behavior is verified.
+| Entry | What it does |
+| --- | --- |
+| `/skillzentrale-create` | Fetch and verify the latest upstream commit, cache it immutably, then create a Session inheriting the caller's Workspace and preset. Show the receipt and next step; send no prompt. |
+| `/skillzentrale-create-cached` | Same flow, but explicitly permits reusing the last verified cached commit when GitHub is unavailable. |
+| `skillzentrale_query` tool | Read-only actions: `agent.scan`, `agent.list`, `agent.show`, `skill.list`, `skill.show`, `doctor`. |
+| `skillzentrale_mutate` tool | `plan` calls the CLI preview; `apply` re-plans, requires the exact `expectedPlanHash` plus `confirm=true`. Allowed operations: `skill.add`, `skill.adopt`, `skill.update`, `skill.remove`. |
+
+After `/skillzentrale-create`, open the returned Session from **Sessions** and personally send `/grill-with-docs`. The plugin opens only the `grill-with-docs` user face initially. After a real grill invocation and a completed turn it exposes the `implement` user face; after a genuine implement skill invocation it exposes `writing-for-agents` to the model. Cancellation or errors do not advance. The plugin never sends these skill calls for you.
+
+## How it works
+
+| Seam | Responsibility |
+| --- | --- |
+| Host tools | Allow-list actions and arguments, invoke the Rust binary directly with an argument array (no shell), map the caller Agent's working directory, and enforce plan-hash approval. |
+| Host HTTP action | Authenticated, owner-only, same-origin endpoint with a required action header and 4096-byte streaming limit; resolves the calling Session and creates the new Session. |
+| Creation runtime | Resolves a full commit, downloads a verified tar archive, validates paths/types/sizes/frontmatter, publishes an immutable cache, and gates skill faces per Session. |
+| Thin Client | Registers localized live menu labels/actions with DSH locale, posts the create request, and shows the Host info/error receipt with `input.notify`. |
+
+Data flow: Client action → authenticated Host route → short-lived internal command execution → upstream refresh + Session creation → localized result text with JSON receipt → Client notification. The internal transport command is registered only during the request and disposed immediately; the stable public menu is Client-owned.
+
+## Configuration
+
+Set these on the plugin row's `config`:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `binaryPath` | `skillzentrale` | Rust CLI executable path or name. |
+| `cacheRoot` | `~/.skillzentrale/creation-skills` | Immutable creation-skill cache. |
+| `timeoutMs` | `120000` | CLI subprocess timeout. |
+
+## Verification
+
+1. Confirm the plugin appears enabled in Plugins with English or Chinese metadata and icon.
+2. In a new Session call `skillzentrale_query` with `action: "agent.list"`; verify JSON/table output and no mutations.
+3. Verify `skillzentrale_mutate` rejects apply without matching plan hash and confirm, and does not offer redirect or purge.
+4. Switch DSH language between English and Chinese; the next command menu pass and the next create result should use that language, with English fallback.
+5. Run `/skillzentrale-create`; verify a new Session appears, the receipt contains session ID, commit, digest and `promptSent: false`, and no message was automatically sent. Then personally exercise `/grill-with-docs` and `/implement` in order.
+
+## Known limits
+
+- The plugin has no standalone management page. The thin Client cannot relabel arbitrary Host command rows, so the public create actions are Client contributions and the Host transport command remains internal.
+- The HTTP-backed create action requires DSH Web/HTTP carrier (`webServer`); headless hosts retain the management tools only.
+- Every creation fetch requires GitHub access. Offline cached reuse is never automatic. A Session created while skill registration was unavailable returns a partial receipt and does not send a prompt.
+- Creation stages are process-memory state for the lifetime of the plugin; they are not persisted as a new Session event type.
+- The Rust binary must be installed and on `PATH` (or configured); a missing binary fails the affected tool call.
+- DSH UI rendering and the full creation journey require validation in the installed DSH environment; Node behavior tests do not substitute for that check.
+
+## Development checks
+
+From the repository root run `node scripts/validate-plugin.mjs`, `node plugin/scripts/check.mjs`, and each file under `plugin/test/*.test.js` (or `node --test plugin/test/*.test.js` outside the restricted subagent sandbox). The package requires no build step.

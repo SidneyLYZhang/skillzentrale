@@ -31,3 +31,15 @@ _Avoid_: Merge, Copy-only Install
 **Agent Redirect**:
 将指定 **Agent** 的 **Skills Root** 改到另一个位置的操作。
 _Avoid_: Skill Install, Skill Update
+
+**Supported Agent**:
+内置目录或用户配置中声明的一个 **Agent** 适配定义。
+_Avoid_: Running Agent, Available Program
+
+**Agent Discovery**:
+在本机证据中确认程序、配置或 **Skills Root** 存在的结果。
+_Avoid_: Supported Agent
+
+**Update Candidate**:
+受 Git 来源锁管理、本地内容与锁一致且来源中该 **Skill** 内容与锁不同的 **Skill**。
+_Avoid_: Any New Commit, Modified Skill

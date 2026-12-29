@@ -14,6 +14,10 @@ Chinese: [README.md](README.md)
 
 See [docs/SPEC.md](docs/SPEC.md) for the design specification.
 
+## Full manual
+
+[Chinese Wiki](docs/wiki/zh/installation.md) · [English Wiki](docs/wiki/en/installation.md). Installation starts from Release downloads; the CLI reference, plugin installation, quickstart, guide and troubleshooting pages are available in both languages.
+
 ## Requirements
 
 - Rust and Cargo. This repository is developed and locally checked with Rust `1.101.0`; use a current stable toolchain.
@@ -218,7 +222,7 @@ All three skills are pinned to the same resolved full commit in an immutable cac
 - **Plugin menu does not change language**: check the active DSH language setting. Metadata follows DSH locale resources and the command menu subscribes to the Client locale service. Unknown languages fall back to English.
 - **Skill creation reports a network or commit error**: read the error code, confirm GitHub access, and never bypass hash or TLS checks. Offline reuse of a cached commit needs explicit consent.
 - **Session creation succeeds but no skill is available**: use the returned Session ID and failure stage. Do not blindly repeat `/skillzentrale-create`; inspect the session skill catalog and diagnostics first.
-- **Custom agent paths**: the first release includes 13 built-in adapters plus the universal `.agents/skills` root, but no custom-agent configuration entry yet. Do not replace `UNKNOWN_AGENT` with a guessed symbolic link.
+- **Custom agent paths**: add a definition with `skillzentrale agent add my-agent --name "My Agent" --global-root .my-agent/skills --command my-agent`. `agent remove my-agent` refuses while managed links remain.
 
 ## Uninstall
 

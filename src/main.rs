@@ -50,6 +50,28 @@ enum AgentCommand {
     List(ScanArgs),
     Show(ShowAgentArgs),
     Redirect(RedirectArgs),
+    Add(AgentAddArgs),
+    Remove(AgentRemoveArgs),
+}
+
+#[derive(Args, Debug)]
+struct AgentAddArgs {
+    id: String,
+    #[arg(long)]
+    name: String,
+    #[arg(long)]
+    global_root: Option<String>,
+    #[arg(long)]
+    project_root: Option<String>,
+    #[arg(long = "command")]
+    commands: Vec<String>,
+    #[arg(long = "config")]
+    configs: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+struct AgentRemoveArgs {
+    id: String,
 }
 
 #[derive(Subcommand, Debug)]
@@ -138,6 +160,8 @@ struct RedirectArgs {
 struct SkillListArgs {
     #[arg(long)]
     agent: Option<String>,
+    #[arg(long, help = "Check Git-backed skills for changed upstream content")]
+    updatable: bool,
     #[command(flatten)]
     scope: ScopeArgs,
 }
@@ -222,6 +246,14 @@ enum Scope {
     Global,
     Project,
 }
+impl Scope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Scope::Global => "global",
+            Scope::Project => "project",
+        }
+    }
+}
 
 struct Env {
     home: PathBuf,
@@ -229,25 +261,7 @@ struct Env {
 }
 impl Env {
     fn load() -> Result<Self> {
-        let home = if let Ok(v) = std::env::var("SKILLZENTRALE_HOME") {
-            PathBuf::from(v)
-        } else if cfg!(windows) {
-            std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
-                .ok_or_else(|| CliError {
-                    code: "HOME_UNAVAILABLE",
-                    message: "USERPROFILE is not set".into(),
-                    exit: 1,
-                })?
-        } else {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .ok_or_else(|| CliError {
-                    code: "HOME_UNAVAILABLE",
-                    message: "HOME is not set".into(),
-                    exit: 1,
-                })?
-        };
+        let home = user_home()?;
         let cwd = std::env::current_dir().map_err(ioerr("CWD_UNAVAILABLE"))?;
         Ok(Self {
             home: abs_path(&home),
@@ -260,11 +274,20 @@ impl Env {
             Scope::Project => self.cwd.join(".agents").join("skills"),
         }
     }
-    fn agent_root(&self, def: &AgentDef, scope: Scope) -> PathBuf {
-        match scope {
-            Scope::Global => self.home.join(def.global_root),
-            Scope::Project => self.cwd.join(def.project_root),
-        }
+    fn agent_root(&self, def: &AgentDef, scope: Scope) -> Option<PathBuf> {
+        let root = match scope {
+            Scope::Global => def.global_root.as_deref()?,
+            Scope::Project => def.project_root.as_deref()?,
+        };
+        let p = Path::new(root);
+        Some(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            match scope {
+                Scope::Global => self.home.join(p),
+                Scope::Project => self.cwd.join(p),
+            }
+        })
     }
     fn state_dir(&self) -> PathBuf {
         self.home.join(".skillzentrale")
@@ -276,6 +299,105 @@ impl Env {
         }
     }
 }
+fn user_home() -> Result<PathBuf> {
+    let home = if let Ok(v) = std::env::var("SKILLZENTRALE_HOME") {
+        PathBuf::from(v)
+    } else if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .ok_or_else(|| CliError {
+                code: "HOME_UNAVAILABLE",
+                message: "USERPROFILE is not set".into(),
+                exit: 1,
+            })?
+    } else {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| CliError {
+                code: "HOME_UNAVAILABLE",
+                message: "HOME is not set".into(),
+                exit: 1,
+            })?
+    };
+    Ok(abs_path(&home))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct CustomAgent {
+    id: String,
+    name: String,
+    #[serde(default)]
+    commands: Vec<String>,
+    #[serde(default)]
+    configs: Vec<String>,
+    #[serde(default)]
+    global_root: Option<String>,
+    #[serde(default)]
+    project_root: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UserConfig {
+    version: u32,
+    #[serde(default)]
+    agents: Vec<CustomAgent>,
+}
+fn config_path() -> Result<PathBuf> {
+    Ok(user_home()?.join(".skillzentrale").join("config.json"))
+}
+fn load_config() -> Result<UserConfig> {
+    let p = config_path()?;
+    if !p.exists() {
+        return Ok(UserConfig {
+            version: 1,
+            agents: Vec::new(),
+        });
+    }
+    let raw = fs::read_to_string(&p).map_err(ioerr("CONFIG_READ_FAILED"))?;
+    let cfg: UserConfig = serde_json::from_str(&raw).map_err(|e| CliError {
+        code: "INVALID_CONFIG",
+        message: format!("Cannot parse {}: {e}", p.display()),
+        exit: 1,
+    })?;
+    if cfg.version != 1 {
+        return err(
+            "UNSUPPORTED_CONFIG_VERSION",
+            "config.json version must be 1",
+        );
+    }
+    Ok(cfg)
+}
+fn save_config(cfg: &UserConfig) -> Result<()> {
+    let p = config_path()?;
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(ioerr("CONFIG_WRITE_FAILED"))?;
+    }
+    let tmp = p.with_extension(format!("json.tmp-{}", std::process::id()));
+    fs::write(&tmp, serde_json::to_vec_pretty(cfg).unwrap())
+        .map_err(ioerr("CONFIG_WRITE_FAILED"))?;
+    fs::rename(&tmp, &p).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        CliError {
+            code: "CONFIG_WRITE_FAILED",
+            message: e.to_string(),
+            exit: 1,
+        }
+    })
+}
+fn all_agents() -> Vec<AgentDef> {
+    let mut out = builtin_agents();
+    if let Ok(cfg) = load_config() {
+        out.extend(cfg.agents.into_iter().map(|a| AgentDef {
+            id: a.id,
+            display: a.name,
+            commands: a.commands,
+            configs: a.configs,
+            global_root: a.global_root,
+            project_root: a.project_root,
+            aliases: Vec::new(),
+        }));
+    }
+    out
+}
 fn abs_path(p: &Path) -> PathBuf {
     if p.is_absolute() {
         p.to_path_buf()
@@ -285,6 +407,13 @@ fn abs_path(p: &Path) -> PathBuf {
             .join(p)
     }
 }
+fn required_agent_root(env: &Env, def: &AgentDef, scope: Scope) -> Result<PathBuf> {
+    env.agent_root(def, scope).ok_or_else(|| CliError {
+        code: "AGENT_SCOPE_UNSUPPORTED",
+        message: format!("Agent '{}' has no {} skills root", def.id, scope.as_str()),
+        exit: 1,
+    })
+}
 fn ioerr(code: &'static str) -> impl FnOnce(io::Error) -> CliError {
     move |e| CliError {
         code,
@@ -293,126 +422,76 @@ fn ioerr(code: &'static str) -> impl FnOnce(io::Error) -> CliError {
     }
 }
 
+#[derive(Debug, Clone)]
 struct AgentDef {
-    id: &'static str,
-    display: &'static str,
-    commands: &'static [&'static str],
-    configs: &'static [&'static str],
-    global_root: &'static str,
-    project_root: &'static str,
+    id: String,
+    display: String,
+    commands: Vec<String>,
+    configs: Vec<String>,
+    global_root: Option<String>,
+    project_root: Option<String>,
+    aliases: Vec<String>,
 }
-const AGENTS: &[AgentDef] = &[
-    AgentDef {
-        id: "dsh",
-        display: "DeepSeek Harness",
-        commands: &["dsh"],
-        configs: &[".dsh"],
-        global_root: ".dsh/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "claude-code",
-        display: "Claude Code",
-        commands: &["claude"],
-        configs: &[".claude"],
-        global_root: ".claude/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "codex",
-        display: "Codex",
-        commands: &["codex"],
-        configs: &[".codex"],
-        global_root: ".codex/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "cursor",
-        display: "Cursor",
-        commands: &["cursor", "cursor-agent"],
-        configs: &[".cursor"],
-        global_root: ".cursor/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "gemini-cli",
-        display: "Gemini CLI",
-        commands: &["gemini"],
-        configs: &[".gemini"],
-        global_root: ".gemini/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "github-copilot",
-        display: "GitHub Copilot",
-        commands: &["copilot"],
-        configs: &[".copilot"],
-        global_root: ".copilot/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "opencode",
-        display: "OpenCode",
-        commands: &["opencode"],
-        configs: &[".config/opencode"],
-        global_root: ".config/opencode/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "kimi-code",
-        display: "Kimi Code",
-        commands: &["kimi", "kimi-cli"],
-        configs: &[".kimi", ".kimi-code"],
-        global_root: ".kimi-code/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "qoder",
-        display: "Qoder",
-        commands: &["qoder"],
-        configs: &[".qoder"],
-        global_root: ".qoder/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "qoder-cn",
-        display: "Qoder CN",
-        commands: &["qoder-cn"],
-        configs: &[".qoder-cn"],
-        global_root: ".qoder-cn/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "qwen-code",
-        display: "Qwen Code",
-        commands: &["qwen"],
-        configs: &[".qwen"],
-        global_root: ".qwen/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "aider-desk",
-        display: "Aider Desk",
-        commands: &["aider", "aider-desk"],
-        configs: &[".aider-desk"],
-        global_root: ".aider-desk/skills",
-        project_root: ".agents/skills",
-    },
-    AgentDef {
-        id: "universal",
-        display: "Universal Agents",
-        commands: &[],
-        configs: &[".agents"],
-        global_root: ".agents/skills",
-        project_root: ".agents/skills",
-    },
-];
-fn find_agent(id: &str) -> Result<&'static AgentDef> {
-    AGENTS.iter().find(|a| a.id == id).ok_or_else(|| CliError {
-        code: "UNKNOWN_AGENT",
-        message: format!("Unknown agent '{id}'"),
-        exit: 1,
-    })
+
+const SUPPORTED_AGENTS: &str = include_str!("agents_catalog.tsv");
+
+fn builtin_agents() -> Vec<AgentDef> {
+    let mut out = vec![AgentDef {
+        id: "dsh".into(),
+        display: "DeepSeek Harness".into(),
+        commands: vec!["dsh".into()],
+        configs: vec![".dsh".into()],
+        global_root: Some(".dsh/skills".into()),
+        project_root: Some(".agents/skills".into()),
+        aliases: vec![],
+    }];
+    for line in SUPPORTED_AGENTS.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        if cols.len() != 6 {
+            continue;
+        }
+        let opt = |s: &str| {
+            if s == "-" || s.is_empty() {
+                None
+            } else {
+                Some(s.trim_end_matches('/').to_string())
+            }
+        };
+        let list = |s: &str| {
+            if s == "-" || s.is_empty() {
+                Vec::new()
+            } else {
+                s.split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            }
+        };
+        out.push(AgentDef {
+            id: cols[0].to_string(),
+            display: cols[1].to_string(),
+            commands: list(cols[2]),
+            configs: list(cols[3]),
+            global_root: opt(cols[4]),
+            project_root: opt(cols[5]),
+            aliases: vec![],
+        });
+    }
+    if let Some(d) = out.iter_mut().find(|d| d.id == "kimi-code-cli") {
+        d.aliases.push("kimi-code".into());
+    }
+    out
+}
+
+fn find_agent(id: &str) -> Result<AgentDef> {
+    let all = all_agents();
+    all.into_iter()
+        .find(|a| a.id == id || a.aliases.iter().any(|x| x == id))
+        .ok_or_else(|| CliError {
+            code: "UNKNOWN_AGENT",
+            message: format!("Unknown agent '{id}'"),
+            exit: 1,
+        })
 }
 fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -470,16 +549,59 @@ fn root_info(p: &Path) -> Value {
     };
     json!({"path": p.display().to_string(), "exists": exists, "link_kind": link_kind(p), "target": target, "readable": fs::read_dir(p).is_ok()})
 }
+fn root_info_opt(root: Option<&Path>) -> Value {
+    match root {
+        Some(p) => root_info(p),
+        None => {
+            json!({"path": null, "exists": false, "link_kind": "not_applicable", "target": null, "readable": false})
+        }
+    }
+}
+fn skill_count(root: &Path) -> usize {
+    fs::read_dir(root)
+        .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
+        .unwrap_or(0)
+}
 fn agent_value(env: &Env, def: &AgentDef, scope: Scope) -> Value {
     let cmd = def.commands.iter().find_map(|c| which(c).map(|p| (c, p)));
     let config_exists = def.configs.iter().any(|c| env.home.join(c).exists());
     let root = env.agent_root(def, scope);
+    let has_root = root.as_ref().map(|p| p.exists()).unwrap_or(false);
+    let count = root.as_ref().map(|p| skill_count(p)).unwrap_or(0);
     json!({
-        "id": def.id, "display_name": def.display,
+        "id": def.id, "display_name": def.display, "scope": scope,
         "command_found": cmd.as_ref().map(|(c, _)| *c), "command_path": cmd.as_ref().map(|(_, p)| p.display().to_string()),
-        "config_exists": config_exists, "skills_root": root_info(&root),
-        "detection_status": if cmd.is_some() && (config_exists || root.exists()) { "installed" } else if config_exists || root.exists() { "configuration_only" } else if cmd.is_some() { "command_only" } else { "not_detected" }
+        "config_exists": config_exists, "skills_root": root_info_opt(root.as_deref()), "skills_count": count,
+        "detection_status": if root.is_none() { "not_applicable" } else if cmd.is_some() && (config_exists || has_root) { "installed" } else if config_exists || has_root { "configuration_only" } else if cmd.is_some() { "command_only" } else { "not_detected" }
     })
+}
+fn agent_catalog_value(env: &Env, def: &AgentDef) -> Value {
+    let scope = if def.global_root.is_some() {
+        Scope::Global
+    } else {
+        Scope::Project
+    };
+    let mut v = agent_value(env, def, scope);
+    v["global_root"] = if def.global_root.is_some() {
+        json!(env
+            .agent_root(def, Scope::Global)
+            .unwrap()
+            .display()
+            .to_string())
+    } else {
+        Value::Null
+    };
+    v["project_root"] = if def.project_root.is_some() {
+        json!(env
+            .agent_root(def, Scope::Project)
+            .unwrap()
+            .display()
+            .to_string())
+    } else {
+        Value::Null
+    };
+    v["aliases"] = json!(def.aliases);
+    v
 }
 fn readable_scope(scope: Option<Scope>) -> Vec<Scope> {
     scope
@@ -489,22 +611,184 @@ fn readable_scope(scope: Option<Scope>) -> Vec<Scope> {
 
 fn cmd_agents(env: &Env, sub: AgentCommand) -> Result<Output> {
     match sub {
-        AgentCommand::Scan(a) | AgentCommand::List(a) => {
+        AgentCommand::List(a) => {
             let scope = a.scope.optional()?;
-            let rows: Vec<Value> = readable_scope(scope)
+            let mut rows: Vec<Value> = all_agents()
                 .iter()
-                .flat_map(|s| AGENTS.iter().map(move |d| agent_value(env, d, *s)))
+                .map(|d| agent_catalog_value(env, d))
                 .collect();
+            if let Some(s) = scope {
+                rows.retain(|v| v["scope"] == json!(s));
+                for row in &mut rows {
+                    if let Some(def) = all_agents()
+                        .iter()
+                        .find(|d| d.id == row["id"].as_str().unwrap_or(""))
+                    {
+                        *row = agent_value(env, def, s);
+                        row["display_name"] = json!(def.display);
+                    }
+                }
+            }
+            Ok(Output::new(json!({"agents": rows})))
+        }
+        AgentCommand::Scan(a) => {
+            let scope = a.scope.optional()?;
+            let mut rows = Vec::new();
+            let mut seen = BTreeSet::new();
+            for def in all_agents() {
+                for s in readable_scope(scope) {
+                    let v = agent_value(env, &def, s);
+                    if !matches!(
+                        v["detection_status"].as_str(),
+                        Some("installed" | "configuration_only" | "command_only")
+                    ) {
+                        continue;
+                    }
+                    let key = format!("{}|{}|{}", def.id, s.as_str(), v["skills_root"]["path"]);
+                    if seen.insert(key) {
+                        rows.push(v);
+                    }
+                }
+            }
             Ok(Output::new(json!({"agents": rows})))
         }
         AgentCommand::Show(a) => {
             let def = find_agent(&a.agent)?;
             let scopes = readable_scope(a.scope.optional()?);
-            let rows: Vec<Value> = scopes.iter().map(|s| agent_value(env, def, *s)).collect();
+            let rows: Vec<Value> = scopes.iter().map(|s| agent_value(env, &def, *s)).collect();
             Ok(Output::new(json!({"agent": def.id, "scopes": rows})))
         }
         AgentCommand::Redirect(a) => redirect(env, a),
+        AgentCommand::Add(a) => agent_add(a),
+        AgentCommand::Remove(a) => agent_remove(a),
     }
+}
+
+fn safe_agent_id(id: &str) -> Result<()> {
+    if id.is_empty()
+        || id.len() > 80
+        || id.starts_with('.')
+        || id.starts_with('-')
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return err(
+            "INVALID_AGENT_ID",
+            "Agent ID must use lowercase ASCII letters, digits, '-' or '_'",
+        );
+    }
+    Ok(())
+}
+fn safe_relative(root: &str) -> Result<()> {
+    let p = Path::new(root);
+    if p.is_absolute()
+        || p.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+        || root.contains('\0')
+    {
+        return err(
+            "INVALID_AGENT_PATH",
+            "Project root and config paths must be relative without '..'",
+        );
+    }
+    Ok(())
+}
+fn agent_add(a: AgentAddArgs) -> Result<Output> {
+    safe_agent_id(&a.id)?;
+    if find_agent(&a.id).is_ok() {
+        return err(
+            "AGENT_ALREADY_EXISTS",
+            format!("Agent '{}' is already supported or configured", a.id),
+        );
+    }
+    if a.name.trim().is_empty() {
+        return err("INVALID_AGENT_NAME", "Agent name must not be empty");
+    }
+    if a.global_root.is_none() && a.project_root.is_none() {
+        return err(
+            "AGENT_ROOT_REQUIRED",
+            "Provide --global-root and/or --project-root",
+        );
+    }
+    if let Some(p) = &a.global_root {
+        if p.trim().is_empty() || p.contains('\0') {
+            return err("INVALID_AGENT_PATH", "Global root must not be empty");
+        }
+    }
+    if let Some(p) = &a.project_root {
+        safe_relative(p)?;
+    }
+    for c in &a.configs {
+        safe_relative(c)?;
+    }
+    for c in &a.commands {
+        if c.trim().is_empty() || c.starts_with('-') || c.contains('\0') {
+            return err(
+                "INVALID_AGENT_COMMAND",
+                "Command must be a non-option program name",
+            );
+        }
+    }
+    let mut cfg = load_config()?;
+    cfg.agents.push(CustomAgent {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        commands: a.commands.clone(),
+        configs: a.configs.clone(),
+        global_root: a.global_root.clone(),
+        project_root: a.project_root.clone(),
+    });
+    save_config(&cfg)?;
+    Ok(Output::new(
+        json!({"added": true, "agent": a.id, "name": a.name, "commands": a.commands, "configs": a.configs, "global_root": a.global_root, "project_root": a.project_root}),
+    ))
+}
+fn agent_remove(a: AgentRemoveArgs) -> Result<Output> {
+    let mut cfg = load_config()?;
+    let Some(pos) = cfg.agents.iter().position(|x| x.id == a.id) else {
+        return err(
+            "CUSTOM_AGENT_NOT_FOUND",
+            format!("Custom agent '{}' is not configured", a.id),
+        );
+    };
+    let env = Env::load()?;
+    for scope in [Scope::Global, Scope::Project] {
+        let Some(root) = env.agent_root(
+            &AgentDef {
+                id: a.id.clone(),
+                display: String::new(),
+                commands: vec![],
+                configs: vec![],
+                global_root: cfg.agents[pos].global_root.clone(),
+                project_root: cfg.agents[pos].project_root.clone(),
+                aliases: vec![],
+            },
+            scope,
+        ) else {
+            continue;
+        };
+        let store = env.store(scope);
+        if let Ok(rd) = fs::read_dir(&root) {
+            for e in rd.flatten() {
+                if let Ok(m) = fs::symlink_metadata(e.path()) {
+                    if is_link_meta(&m) && points_to(&e.path(), &store.join(e.file_name())) {
+                        return err(
+                            "AGENT_HAS_MANAGED_LINKS",
+                            "Remove managed links for this Agent before removing its definition",
+                        );
+                    }
+                }
+            }
+        }
+    }
+    cfg.agents.remove(pos);
+    save_config(&cfg)?;
+    Ok(Output::new(json!({"removed": true, "agent": a.id})))
 }
 
 fn cmd_skills(env: &Env, sub: SkillCommand) -> Result<Output> {
@@ -1034,11 +1318,17 @@ fn load_lock(env: &Env, scope: Scope) -> Result<LockFile> {
         return Ok(LockFile::default());
     }
     let raw = fs::read_to_string(&p).map_err(ioerr("LOCK_READ_FAILED"))?;
-    serde_json::from_str(&raw).map_err(|e| CliError {
+    let mut lock: LockFile = serde_json::from_str(&raw).map_err(|e| CliError {
         code: "INVALID_LOCK",
         message: format!("Cannot parse {}: {e}", p.display()),
         exit: 1,
-    })
+    })?;
+    for entry in lock.skills.values_mut() {
+        if let Some(path) = &mut entry.skill_path {
+            *path = path.replace('\\', "/");
+        }
+    }
+    Ok(lock)
 }
 fn write_lock(env: &Env, scope: Scope, lock: &LockFile) -> Result<()> {
     let p = env.lock_path(scope);
@@ -1102,7 +1392,7 @@ fn make_plan(scope: Scope, actions: Vec<Action>) -> Plan {
     h.update(serde_json::to_vec(&actions).unwrap());
     Plan {
         hash: hex(&h.finalize()),
-        requires_confirmation: true,
+        requires_confirmation: !actions.is_empty(),
         scope,
         actions,
     }
@@ -1146,6 +1436,9 @@ fn approve(confirm: &ConfirmArgs, plan: Plan, command_name: &str) -> Result<Gate
     }
     if confirm.dry_run {
         return Ok(Gate::Dry(plan));
+    }
+    if plan.actions.is_empty() {
+        return Ok(Gate::Applied);
     }
     if confirm.yes {
         return Ok(Gate::Applied);
@@ -1301,18 +1594,27 @@ fn lexical_path(path: &Path) -> PathBuf {
 }
 
 fn list_skills(env: &Env, a: SkillListArgs) -> Result<Output> {
+    if let Some(filter) = &a.agent {
+        find_agent(filter)?;
+    }
+    if a.updatable {
+        return list_updatable(env, &a);
+    }
     let scopes = readable_scope(a.scope.optional()?);
     let mut rows = Vec::new();
     for scope in scopes {
         let store = env.store(scope);
         let mut seen = BTreeSet::new();
-        for def in AGENTS {
+        for def in all_agents() {
             if let Some(filter) = &a.agent {
-                if filter != def.id {
+                let wanted = find_agent(filter)?;
+                if wanted.id != def.id {
                     continue;
                 }
             }
-            let root = env.agent_root(def, scope);
+            let Some(root) = env.agent_root(&def, scope) else {
+                continue;
+            };
             let Ok(rd) = fs::read_dir(&root) else {
                 continue;
             };
@@ -1340,12 +1642,13 @@ fn list_skills(env: &Env, a: SkillListArgs) -> Result<Output> {
                     "directory"
                 };
                 let key = format!(
-                    "{}::{name}::{}",
+                    "{}::{name}::{}::{}",
                     match scope {
                         Scope::Global => "global",
                         Scope::Project => "project",
                     },
-                    kind
+                    def.id,
+                    p.display()
                 );
                 if !seen.insert(key) {
                     continue;
@@ -1359,6 +1662,57 @@ fn list_skills(env: &Env, a: SkillListArgs) -> Result<Output> {
     rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(Output::new(json!({"skills": rows})))
 }
+fn list_updatable(env: &Env, a: &SkillListArgs) -> Result<Output> {
+    let scopes = readable_scope(a.scope.optional()?);
+    let mut rows = Vec::new();
+    let mut checked = 0usize;
+    for scope in scopes {
+        let lock = load_lock(env, scope)?;
+        let store = env.store(scope);
+        for (name, entry) in &lock.skills {
+            if let Some(filter) = &a.agent {
+                let wanted = find_agent(filter)?;
+                if !entry
+                    .agents
+                    .iter()
+                    .any(|id| find_agent(id).map(|d| d.id == wanted.id).unwrap_or(false))
+                {
+                    continue;
+                }
+            }
+            if entry.commit.is_none() {
+                continue;
+            }
+            let canonical = store.join(name);
+            let local = match fs::symlink_metadata(&canonical) {
+                Ok(m) if m.is_dir() && !is_link_meta(&m) => hash_dir(&canonical)?,
+                _ => continue,
+            };
+            if local != entry.sha256 {
+                continue;
+            }
+            checked += 1;
+            let fetched = fetch_entry(env, scope, name, entry, false).map_err(|e| CliError {
+                code: "UPDATE_CHECK_FAILED",
+                message: format!(
+                    "Could not check updates for '{name}' from {}: {}",
+                    entry.source, e.message
+                ),
+                exit: 1,
+            })?;
+            let latest = hash_dir(&fetched.skill.dir)?;
+            if latest != entry.sha256 {
+                rows.push(json!({
+                    "name": name, "scope": scope, "repository": entry.source,
+                    "current_commit": entry.commit, "latest_commit": fetched.skill.commit,
+                    "current_sha256": entry.sha256, "latest_sha256": latest
+                }));
+            }
+        }
+    }
+    rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(Output::new(json!({"skills": rows, "checked": checked})))
+}
 fn show_skill(env: &Env, a: SkillShowArgs) -> Result<Output> {
     safe_name(&a.skill)?;
     let list = list_skills(
@@ -1366,6 +1720,7 @@ fn show_skill(env: &Env, a: SkillShowArgs) -> Result<Output> {
         SkillListArgs {
             agent: None,
             scope: a.scope,
+            updatable: false,
         },
     )?;
     let matches: Vec<Value> = list.result["skills"]
@@ -1450,7 +1805,7 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
         let _ = create;
         for id in &agents {
             let def = find_agent(id)?;
-            let agent_root = env.agent_root(def, scope);
+            let agent_root = required_agent_root(env, &def, scope)?;
             if fs::canonicalize(&agent_root).ok() == fs::canonicalize(&store).ok()
                 && agent_root.exists()
             {
@@ -1555,7 +1910,7 @@ fn adopt_skill(env: &Env, a: AdoptArgs) -> Result<Output> {
     let def = find_agent(&a.from_agent)?;
     let store = env.store(scope);
     let canonical = store.join(&a.skill);
-    let origin = env.agent_root(def, scope).join(&a.skill);
+    let origin = required_agent_root(env, &def, scope)?.join(&a.skill);
     let meta = fs::symlink_metadata(&origin).map_err(|_| CliError {
         code: "SKILL_NOT_FOUND",
         message: format!(
@@ -1616,7 +1971,7 @@ fn adopt_skill(env: &Env, a: AdoptArgs) -> Result<Output> {
         actions.push(action(
             "link",
             &a.skill,
-            Some(def.id),
+            Some(&def.id),
             Some(&origin),
             Some(&canonical),
             "create",
@@ -1679,8 +2034,10 @@ fn adopt_skill(env: &Env, a: AdoptArgs) -> Result<Output> {
 fn managed_links(env: &Env, scope: Scope, skill: &str) -> Result<Vec<(String, PathBuf)>> {
     let store = env.store(scope);
     let mut out = Vec::new();
-    for def in AGENTS {
-        let root = env.agent_root(def, scope);
+    for def in all_agents() {
+        let Some(root) = env.agent_root(&def, scope) else {
+            continue;
+        };
         if root == store {
             continue;
         }
@@ -1720,7 +2077,8 @@ fn remove_skills(env: &Env, a: RemoveArgs) -> Result<Output> {
     for name in &names {
         let canonical = store.join(name);
         for id in &agents {
-            let p = env.agent_root(find_agent(id)?, scope).join(name);
+            let agent_def = find_agent(id)?;
+            let p = required_agent_root(env, &agent_def, scope)?.join(name);
             match fs::symlink_metadata(&p) {
                 Err(_) => {}
                 Ok(m) if is_link_meta(&m) && points_to(&p, &canonical) => {
@@ -2057,7 +2415,7 @@ fn sync(env: &Env, a: SyncArgs) -> Result<Output> {
         }
         for id in &entry.agents {
             let def = find_agent(id)?;
-            let root = env.agent_root(def, scope);
+            let root = required_agent_root(env, &def, scope)?;
             if root == store {
                 continue;
             }
@@ -2113,7 +2471,7 @@ fn sync(env: &Env, a: SyncArgs) -> Result<Output> {
 fn redirect(env: &Env, a: RedirectArgs) -> Result<Output> {
     let scope = a.scope.one()?;
     let def = find_agent(&a.agent)?;
-    let old = env.agent_root(def, scope);
+    let old = required_agent_root(env, &def, scope)?;
     let target = abs_path(&a.target);
     if old == target {
         return err(
@@ -2155,7 +2513,7 @@ fn redirect(env: &Env, a: RedirectArgs) -> Result<Output> {
         actions.push(action(
             "backup_root",
             "",
-            Some(def.id),
+            Some(&def.id),
             Some(&old),
             None,
             "copy",
@@ -2163,7 +2521,7 @@ fn redirect(env: &Env, a: RedirectArgs) -> Result<Output> {
         actions.push(action(
             "move_root",
             "",
-            Some(def.id),
+            Some(&def.id),
             Some(&old),
             Some(&target),
             "move",
@@ -2172,7 +2530,7 @@ fn redirect(env: &Env, a: RedirectArgs) -> Result<Output> {
     actions.push(action(
         "redirect_root",
         "",
-        Some(def.id),
+        Some(&def.id),
         Some(&old),
         Some(&target),
         "create_link",
@@ -2242,8 +2600,10 @@ fn doctor(env: &Env, a: DoctorArgs) -> Result<Output> {
                 }
             }
         }
-        for def in AGENTS {
-            let root = env.agent_root(def, s);
+        for def in all_agents() {
+            let Some(root) = env.agent_root(&def, s) else {
+                continue;
+            };
             let Ok(rd) = fs::read_dir(&root) else {
                 continue;
             };
@@ -2310,6 +2670,17 @@ fn dispatch(cli: &Cli) -> Result<Output> {
                     scope: a.scope.clone(),
                     confirm: a.confirm.clone(),
                 }),
+                AgentCommand::Add(a) => AgentCommand::Add(AgentAddArgs {
+                    id: a.id.clone(),
+                    name: a.name.clone(),
+                    global_root: a.global_root.clone(),
+                    project_root: a.project_root.clone(),
+                    commands: a.commands.clone(),
+                    configs: a.configs.clone(),
+                }),
+                AgentCommand::Remove(a) => {
+                    AgentCommand::Remove(AgentRemoveArgs { id: a.id.clone() })
+                }
             },
         ),
         Commands::Skill(c) => cmd_skills(
@@ -2317,6 +2688,7 @@ fn dispatch(cli: &Cli) -> Result<Output> {
             match c {
                 SkillCommand::List(a) => SkillCommand::List(SkillListArgs {
                     agent: a.agent.clone(),
+                    updatable: a.updatable,
                     scope: a.scope.clone(),
                 }),
                 SkillCommand::Show(a) => SkillCommand::Show(SkillShowArgs {
@@ -2376,6 +2748,8 @@ fn command_name(c: &Commands) -> String {
                 AgentCommand::List(_) => "list",
                 AgentCommand::Show(_) => "show",
                 AgentCommand::Redirect(_) => "redirect",
+                AgentCommand::Add(_) => "add",
+                AgentCommand::Remove(_) => "remove",
             }
         ),
         Commands::Skill(s) => format!(
@@ -2391,6 +2765,288 @@ fn command_name(c: &Commands) -> String {
         ),
         Commands::Sync(_) => "sync".into(),
         Commands::Doctor(_) => "doctor".into(),
+    }
+}
+fn cell(v: &Value) -> String {
+    match v {
+        Value::Null => "-".into(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => b.to_string(),
+        other => other.to_string(),
+    }
+}
+fn table(headers: &[&str], rows: Vec<Vec<String>>) {
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
+    for row in &rows {
+        for (i, value) in row.iter().enumerate() {
+            widths[i] = widths[i].max(value.chars().count());
+        }
+    }
+    let border = widths
+        .iter()
+        .map(|w| format!("+{}", "-".repeat(w + 2)))
+        .collect::<String>()
+        + "+";
+    let line = |cols: Vec<String>| -> String {
+        widths
+            .iter()
+            .zip(cols)
+            .map(|(w, c)| format!("| {:<width$}", c, width = *w))
+            .collect::<String>()
+            + " |"
+    };
+    println!("{border}");
+    println!("{}", line(headers.iter().map(|x| x.to_string()).collect()));
+    println!("{border}");
+    for row in rows {
+        println!("{}", line(row));
+    }
+    println!("{border}");
+}
+fn section(label: &str, value: &Value) {
+    println!("{label}: {}", cell(value));
+}
+fn render_human(command: &str, response: &Value) {
+    if response["ok"] != true {
+        println!(
+            "error[{}]: {}",
+            cell(&response["error"]["code"]),
+            cell(&response["error"]["message"])
+        );
+        return;
+    }
+    let result = &response["result"];
+    if let Some(plan) = response.get("plan").filter(|p| !p.is_null()) {
+        println!("Plan scope: {}", cell(&plan["scope"]));
+        println!("Plan hash: {}", cell(&plan["hash"]));
+        let rows = plan["actions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| {
+                vec![
+                    cell(&a["kind"]),
+                    cell(&a["skill"]),
+                    cell(&a["agent"]),
+                    cell(&a["status"]),
+                    cell(&a["path"]),
+                    cell(&a["target"]),
+                ]
+            })
+            .collect();
+        table(
+            &["ACTION", "SKILL", "AGENT", "STATUS", "PATH", "TARGET"],
+            rows,
+        );
+        if plan["actions"]
+            .as_array()
+            .map(|a| a.is_empty())
+            .unwrap_or(true)
+        {
+            println!("No changes required.");
+        } else if response["result"].get("applied").is_none() {
+            println!(
+                "Dry run: no changes made. Re-run with --yes or --plan-hash {} to apply.",
+                cell(&plan["hash"])
+            );
+        }
+        return;
+    }
+    match command {
+        "agent list" => {
+            let rows = result["agents"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| {
+                    vec![
+                        cell(&a["id"]),
+                        cell(&a["display_name"]),
+                        cell(&a["detection_status"]),
+                        cell(&a["command_found"]),
+                        cell(&a["global_root"]),
+                    ]
+                })
+                .collect();
+            table(&["ID", "NAME", "STATUS", "PROGRAM", "GLOBAL ROOT"], rows);
+            println!(
+                "Supported agents: {}",
+                result["agents"].as_array().map(|a| a.len()).unwrap_or(0)
+            );
+        }
+        "agent scan" => {
+            let rows = result["agents"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| {
+                    vec![
+                        cell(&a["id"]),
+                        cell(&a["scope"]),
+                        cell(&a["detection_status"]),
+                        cell(&a["command_found"]),
+                        cell(&a["skills_count"]),
+                        cell(&a["skills_root"]["path"]),
+                    ]
+                })
+                .collect();
+            table(
+                &[
+                    "AGENT",
+                    "SCOPE",
+                    "STATUS",
+                    "PROGRAM",
+                    "SKILLS",
+                    "SKILLS ROOT",
+                ],
+                rows,
+            );
+            println!(
+                "Detected agent scopes: {}",
+                result["agents"].as_array().map(|a| a.len()).unwrap_or(0)
+            );
+        }
+        "agent show" => {
+            println!(
+                "Agent: {} ({})",
+                cell(&result["agent"]),
+                cell(&result["display_name"])
+            );
+            for s in result["scopes"].as_array().cloned().unwrap_or_default() {
+                println!();
+                println!("[{}]", cell(&s["scope"]));
+                section("Name", &s["display_name"]);
+                section("Status", &s["detection_status"]);
+                section("Program", &s["command_path"]);
+                section("Config found", &s["config_exists"]);
+                section("Skills root", &s["skills_root"]["path"]);
+                section("Link kind", &s["skills_root"]["link_kind"]);
+                section("Link target", &s["skills_root"]["target"]);
+                section("Skills count", &s["skills_count"]);
+            }
+        }
+        "skill list" => {
+            let items = result["skills"].as_array().cloned().unwrap_or_default();
+            if items
+                .first()
+                .map(|x| x.get("repository").is_some())
+                .unwrap_or(false)
+            {
+                let rows = items
+                    .into_iter()
+                    .map(|s| {
+                        vec![
+                            cell(&s["name"]),
+                            cell(&s["scope"]),
+                            cell(&s["repository"]),
+                            cell(&s["current_commit"]),
+                            cell(&s["latest_commit"]),
+                        ]
+                    })
+                    .collect();
+                table(&["SKILL", "SCOPE", "REPOSITORY", "CURRENT", "LATEST"], rows);
+                println!("Checked {} Git-backed skill(s).", cell(&result["checked"]));
+            } else {
+                let rows = items
+                    .into_iter()
+                    .map(|s| {
+                        vec![
+                            cell(&s["name"]),
+                            cell(&s["scope"]),
+                            cell(&s["agent"]),
+                            cell(&s["kind"]),
+                            cell(&s["valid"]),
+                            cell(&s["path"]),
+                        ]
+                    })
+                    .collect();
+                table(&["SKILL", "SCOPE", "AGENT", "KIND", "VALID", "PATH"], rows);
+            }
+        }
+        "skill show" => {
+            let rows = result["locations"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| {
+                    vec![
+                        cell(&s["scope"]),
+                        cell(&s["agent"]),
+                        cell(&s["kind"]),
+                        cell(&s["path"]),
+                    ]
+                })
+                .collect();
+            table(&["SCOPE", "AGENT", "KIND", "PATH"], rows);
+        }
+        "doctor" => {
+            let issues = result["issues"].as_array().cloned().unwrap_or_default();
+            if issues.is_empty() {
+                println!("Healthy: no issues found.");
+            } else {
+                let rows = issues
+                    .into_iter()
+                    .map(|i| {
+                        vec![
+                            cell(&i["code"]),
+                            cell(&i["scope"]),
+                            cell(&i["skill"]),
+                            cell(&i["path"]),
+                        ]
+                    })
+                    .collect();
+                table(&["ISSUE", "SCOPE", "SKILL", "PATH"], rows);
+                println!("Found {} issue(s).", result["issue_count"]);
+            }
+        }
+        _ => {
+            if let Some(actions) = result["actions"].as_array() {
+                let rows = actions
+                    .iter()
+                    .map(|a| {
+                        vec![
+                            cell(&a["kind"]),
+                            cell(&a["skill"]),
+                            cell(&a["agent"]),
+                            cell(&a["status"]),
+                        ]
+                    })
+                    .collect();
+                table(&["ACTION", "SKILL", "AGENT", "STATUS"], rows);
+            }
+            if result.get("added") == Some(&json!(true)) {
+                println!("Added custom agent: {}", cell(&result["agent"]));
+            } else if result.get("removed") == Some(&json!(false)) {
+                println!("Removed custom agent: {}", cell(&result["agent"]));
+            } else if let Some(v) = result.get("agents").and_then(|v| v.as_array()) {
+                println!(
+                    "Applied to agents: {}",
+                    v.iter().map(cell).collect::<Vec<_>>().join(", ")
+                );
+            }
+            if result.get("removed") == Some(&json!(true)) {
+                println!(
+                    "Removed skills: {}",
+                    result["removed"]
+                        .as_array()
+                        .map(|a| a.iter().map(cell).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default()
+                );
+            }
+            if let Some(v) = result.get("updated").and_then(|v| v.as_array()) {
+                println!("Updated skills: {}", v.len());
+            }
+            if result["applied"] == true {
+                println!("Applied successfully.");
+            }
+            if result["healthy"].is_boolean() {
+                println!("Healthy: {}", result["healthy"]);
+            }
+        }
     }
 }
 fn main() {
@@ -2413,7 +3069,7 @@ fn main() {
     if cli.json {
         println!("{}", serde_json::to_string(&response).unwrap());
     } else {
-        println!("{}", serde_json::to_string_pretty(&response).unwrap());
+        render_human(&command, &response);
     }
     std::process::exit(code);
 }

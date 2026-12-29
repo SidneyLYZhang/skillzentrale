@@ -16,6 +16,7 @@ test('authenticated Host transport creates gated localized Sessions without send
   let route;
   let createdRequest;
   let created = 0;
+  let lastOptions;
   const caller = { id: 'caller', session: { id: 'caller' } };
   agents.set('caller', caller);
   const ctx = {
@@ -48,9 +49,14 @@ test('authenticated Host transport creates gated localized Sessions without send
       async resolveAgent(id) { return agents.has(id) ? { agent: agents.get(id) } : { error: new Error('missing') }; },
     },
     workspaceRegistry: { resolveBySession(session) { assert.equal(session.id, 'caller'); return { id: 'workspace-1' }; } },
-    workingDirectory: { get() { throw new Error('workspace must win'); } },
+    workingDirectory: {
+      get(session) {
+        if (session?.id === 'caller') return 'K:/caller-project';
+        throw new Error('workspace must win');
+      },
+    },
     agentPresets: { presetForSession() { return 'standard'; } },
-    agents: { list() { return []; }, get(id) { return agents.get(id); } },
+    agents: { list() { return []; }, get(id) { return agents.get(id); }, currentInitiator() { return caller; } },
     webServer: { register(value) { route = value; return () => { route = undefined; }; } },
     on(name, handler) { listeners.set(name, handler); return () => listeners.delete(name); },
     effect() { return () => {}; }, get() { return undefined; },
@@ -58,7 +64,7 @@ test('authenticated Host transport creates gated localized Sessions without send
   const archive = tarGz(archiveEntries());
   const fetchImpl = async (url) => response(url.includes('/commits/') ? { sha: 'a'.repeat(40) } : archive);
   let calls = 0;
-  const execute = async (_binary, args) => { calls++; return { args, changed: true }; };
+  const execute = async (_binary, args, options) => { calls++; lastOptions = options; return { args, changed: true }; };
   const plugin = createHostPlugin(ctx, {}, (tool) => tool, { cacheRoot, fetchImpl, execute });
   const request = (locale) => new Request('http://localhost/skillzentrale/create', {
     method: 'POST',
@@ -110,5 +116,12 @@ test('authenticated Host transport creates gated localized Sessions without send
     assert.equal((await route.resource(missingAction, { principal: { kind: 'owner' } })).status, 403);
     await assert.rejects(tools.get('skillzentrale_mutate').execute({ action: 'plan', operation: 'agent.redirect' }, {}), /unsupported action/);
     await assert.rejects(tools.get('skillzentrale_query').execute({ action: 'skill.add' }, {}), /unsupported query/);
+    const signal = new AbortController().signal;
+    await tools.get('skillzentrale_query').execute({ action: 'skill.list' }, { agent: caller, signal });
+    assert.equal(lastOptions.cwd, 'K:/caller-project');
+    await tools.get('skillzentrale_query').execute({ action: 'skill.list' }, { signal });
+    assert.equal(lastOptions.cwd, 'K:/caller-project');
+    await tools.get('skillzentrale_query').execute({ action: 'skill.list' }, { agent: caller, signal, host: { id: 'remote', cwd: 'K:/remote-project' } });
+    assert.equal(lastOptions.cwd, 'K:/remote-project');
   } finally { plugin.dispose(); await rm(cacheRoot, { recursive: true, force: true }); }
 });

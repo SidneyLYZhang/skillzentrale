@@ -1,0 +1,78 @@
+aider-desk|AiderDesk|aider,aider-desk|.aider-desk|.aider-desk/skills/|.aider-desk/skills/
+amp|Amp|amp|.agents|.agents/skills/|.agents/skills/
+antigravity-cli|Antigravity CLI|antigravity|.agents|.agents/skills/|.agents/skills/
+autohand-code|Autohand Code CLI|autohand-code|.agents|.agents/skills/|.agents/skills/
+augment|Augment|augment|.agents|.agents/skills/|.agents/skills/
+cline|Cline|cline|.agents|.agents/skills/|.agents/skills/
+codestudio|Code Studio|codestudio|.agents|.agents/skills/|.agents/skills/
+codex|Codex|codex|.agents|.agents/skills/|.agents/skills/
+command-code|Command Code|command-code|.agents|.agents/skills/|.agents/skills/
+crush|Crush|crush|.agents|.agents/skills/|.agents/skills/
+cursor|Cursor|cursor|.agents|.agents/skills/|.agents/skills/
+deepagents|Deep Agents|deepagents|.agents|.agents/skills/|.agents/skills/
+devin|Devin for Terminal|devin|.agents|.agents/skills/|.agents/skills/
+dexto|Dexto|dexto|.agents|.agents/skills/|.agents/skills/
+droid|Droid|droid|.agents|.agents/skills/|.agents/skills/
+firebender|Firebender|firebender|.agents|.agents/skills/|.agents/skills/
+fx|fx|fx|.agents|.agents/skills/|.agents/skills/
+gemini-cli|Gemini CLI|gemini|.agents|.agents/skills/|.agents/skills/
+github-copilot|GitHub Copilot|copilot|.agents|.agents/skills/|.agents/skills/
+goose|Goose|goose|.agents|.agents/skills/|.agents/skills/
+grok|Grok Build|grok|.agents|.agents/skills/|.agents/skills/
+junie|Junie|junie|.agents|.agents/skills/|.agents/skills/
+kilo|Kilo Code|kilo|.agents|.agents/skills/|.agents/skills/
+kimchi|Kimchi|kimchi|.agents|.agents/skills/|.agents/skills/
+kimi-code-cli|Kimi Code CLI|kimi,kimi-cli|.agents|.agents/skills/|.agents/skills/
+kiro-cli|Kiro CLI|kiro-cli|.agents|.agents/skills/|.agents/skills/
+loaf|Loaf|loaf|.agents|.agents/skills/|.agents/skills/
+mcpjam|MCPJam|mcpjam|.agents|.agents/skills/|.agents/skills/
+minimax-code|MiniMax Code|minimax-code|.agents|.agents/skills/|.agents/skills/
+mistral-vibe|Mistral Vibe|mistral-vibe|.agents|.agents/skills/|.agents/skills/
+mux|Mux|mux|.agents|.agents/skills/|.agents/skills/
+opencode|OpenCode|opencode|.agents|.agents/skills/|.agents/skills/
+openhands|OpenHands|openhands|.agents|.agents/skills/|.agents/skills/
+pi|Pi|pi|.agents|.agents/skills/|.agents/skills/
+posit-assistant|Posit Assistant|posit-assistant|.agents|.agents/skills/|.agents/skills/
+qoder|Qoder|qoder|.agents|.agents/skills/|.agents/skills/
+qoder-cn|Qoder CN|qoder-cn,qoder|.agents|.agents/skills/|.agents/skills/
+qwen-code|Qwen Code|qwen|.agents|.agents/skills/|.agents/skills/
+reasonix|Reasonix|reasonix|.agents|.agents/skills/|.agents/skills/
+rovodev|Rovo Dev|rovodev|.agents|.agents/skills/|.agents/skills/
+roo|Roo Code|roo|.agents|.agents/skills/|.agents/skills/
+sarvam-code|Sarvam Code|sarvam-code|.agents|.agents/skills/|.agents/skills/
+tabnine-cli|Tabnine CLI|tabnine-cli|.agents|.agents/skills/|.agents/skills/
+warp|Warp|warp|.agents|.agents/skills/|.agents/skills/
+windsurf|Windsurf|windsurf|.agents|.agents/skills/|.agents/skills/
+zed|Zed|zed|.agents|.agents/skills/|.agents/skills/
+zcode|ZCode|zcode|.agents|.agents/skills/|.agents/skills/
+zencoder|Zencoder|zencoder|.agents|.agents/skills/|.agents/skills/
+zenflow|Zenflow|zenflow|.agents|.agents/skills/|.agents/skills/
+pochi|Pochi|pochi|.agents|.agents/skills/|.agents/skills/
+antigravity|Antigravity|antigravity|.gemini|.gemini/config/skills/|.agents/skills/
+astrbot|AstrBot|astrbot|.astrbot|.astrbot/data/skills/|data/skills/
+bob|IBM Bob|bob|.bob|.bob/skills/|.bob/skills/
+claude-code|Claude Code|claude|.claude|.claude/skills/|.claude/skills/
+openclaw|OpenClaw|openclaw|.openclaw|.openclaw/skills/|.agents/skills/
+codearts-agent|CodeArts Agent|codearts-agent|.codeartsdoer|.codeartsdoer/skills/|.codeartsdoer/skills/
+codebuddy|CodeBuddy|codebuddy|.codebuddy|.codebuddy/skills/|.codebuddy/skills/
+codemaker|Codemaker|codemaker|.codemaker|.codemaker/skills/|.codemaker/skills/
+continue|Continue|continue|.continue|.continue/skills/|.continue/skills/
+cortex|Cortex Code|cortex|.snowflake|.snowflake/cortex/skills/|.agents/skills/
+eve|Eve|eve|agent|-|agent/skills/
+forgecode|ForgeCode|forgecode|.agents|.agents/skills/|.forge/skills/
+hermes-agent|Hermes Agent|hermes-agent|.hermes|.hermes/skills/|.agents/skills/
+inference-sh|inference.sh|inference-sh|.inferencesh|.inferencesh/skills/|.inferencesh/skills/
+jazz|Jazz|jazz|.agents|.agents/skills/|.jazz/skills/
+kode|Kode|kode|.kode|.kode/skills/|.kode/skills/
+lingma|Lingma|lingma|.lingma|.lingma/skills/|.lingma/skills/
+moxby|Moxby|moxby|.moxby|.moxby/skills/|.moxby/skills/
+ona|Ona|ona|.ona|.ona/skills/|.agents/skills/
+replit|Replit|replit|.agents|-|.agents/skills/
+promptscript|PromptScript|promptscript|.agents|-|.agents/skills/
+terramind|Terramind|terramind|.terramind|.terramind/skills/|.terramind/skills/
+tinycloud|Tinycloud|tinycloud|.tinycloud|.tinycloud/skills/|.tinycloud/skills/
+trae|Trae|trae|.trae|.trae/skills/|.trae/skills/
+trae-cn|Trae CN|trae-cn|.trae-cn|.trae-cn/skills/|.trae/skills/
+neovate|Neovate|neovate|.neovate|.neovate/skills/|.neovate/skills/
+adal|AdaL|adal|.adal|.adal/skills/|.adal/skills/
+universal|Universal|universal|.config|.config/agents/skills/|.agents/skills/
