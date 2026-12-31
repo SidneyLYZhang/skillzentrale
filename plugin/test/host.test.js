@@ -134,5 +134,9 @@ test('authenticated Host transport creates gated localized Sessions without send
       action: 'plan', operation: 'skill.add', source: 'repo', all: true, agents: ['dsh'], skipExisting: true, scope: 'project',
     }, { agent: caller, signal });
     assert.deepEqual(lastArgs, ['skill', 'add', 'repo', '--all', '--agent', 'dsh', '--skip-existing', '--project', '--json', '--dry-run']);
+    await tools.get('skillzentrale_mutate').execute({
+      action: 'plan', operation: 'skill.adopt', all: true, fromAgent: 'dsh', scope: 'global',
+    }, { agent: caller, signal });
+    assert.deepEqual(lastArgs, ['skill', 'adopt', '--all', '--from-agent', 'dsh', '--global', '--json', '--dry-run']);
   } finally { plugin.dispose(); await rm(cacheRoot, { recursive: true, force: true }); }
 });

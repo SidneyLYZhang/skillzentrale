@@ -8,7 +8,7 @@
 
 - 列出受支持的 Agent，并展示本机实际探测到的证据。`agent.scan` 默认只列 Installed Agent，`all` 可显示其他实际检测到的状态。
 - 只读查看本地技能、共享实体、链接和诊断信息，并用只读的 `skill.available` 列出来源中的可用技能。
-- 为新增、接管、更新、移除和清理生成计划；只有计划哈希精确匹配并得到明确确认后才执行。`skill.add` 支持 `all`、`skipExisting`、`exclude`、`subdir` 与 `gitRef` 批量选择；`skill.clean` 只协调受管链接与锁引用。
+- 为新增、接管、更新、移除和清理生成计划；只有计划哈希精确匹配并得到明确确认后才执行。`skill.add` 支持 `all`、`skipExisting`、`exclude`、`subdir` 与 `gitRef` 批量选择；`skill.adopt` 支持单技能接管，或用 `all: true` 接管某个 Agent 根目录中全部可接管技能；`skill.clean` 只协调受管链接与锁引用。
 - 使用刚拉取并固定提交的工作流启动引导式技能创建会话。
 
 ## 使用方式
@@ -23,4 +23,4 @@ Host 负责工具注册、动作白名单、子进程调用、认证创建路由
 
 ## 配置与限制
 
-确保 Rust 可执行文件 `skillzentrale`（本插件版本需要 0.3.2）在 `PATH` 中，或在插件行配置 `binaryPath`；还可配置 `cacheRoot` 与 `timeoutMs`。插件没有独立管理页面。`skill.clean` 可能报告未解决的缺失实体且仍以 0 退出；它保留已安装 Agent 的锁引用，不删除实体。`skill.add` 配合 `all` 时，若未使用 `skipExisting`，可能覆盖规范库中的同名普通目录，且不保留持久备份；执行前先审阅计划。创建操作需要 Web/HTTP 载体与 GitHub 网络；缓存创建是需要用户明确选择的离线路径。阶段状态只存在于插件进程生命周期，失败或取消的回合不会推进。完整工具表、验证步骤和待实机验证项见包内 README。
+确保 Rust 可执行文件 `skillzentrale`（本插件版本需要 0.3.5）在 `PATH` 中，或在插件行配置 `binaryPath`；还可配置 `cacheRoot` 与 `timeoutMs`。插件没有独立管理页面。`skill.clean` 可能报告未解决的缺失实体且仍以 0 退出；它保留已安装 Agent 的锁引用，不删除实体。`skill.add` 配合 `all` 时，若未使用 `skipExisting`，可能覆盖规范库中的同名普通目录，且不保留持久备份；执行前先审阅计划。创建操作需要 Web/HTTP 载体与 GitHub 网络；缓存创建是需要用户明确选择的离线路径。阶段状态只存在于插件进程生命周期，失败或取消的回合不会推进。完整工具表、验证步骤和待实机验证项见包内 README。

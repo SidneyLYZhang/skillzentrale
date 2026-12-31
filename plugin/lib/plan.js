@@ -101,7 +101,14 @@ export function buildArgs(action, input = {}) {
     if (input.subdir !== undefined) args.push('--subdir', requireString(input.subdir, 'subdir'));
     if (input.gitRef !== undefined) args.push('--ref', requireString(input.gitRef, 'gitRef'));
   } else if (action === 'skill.adopt') {
-    args.push(requireString(input.skill, 'skill', ID));
+    if (optionalBoolean(input.all, 'all')) {
+      if (input.skill !== undefined) {
+        throw Object.assign(new Error('all and skill are mutually exclusive'), { code: 'INVALID_INPUT' });
+      }
+      args.push('--all');
+    } else {
+      args.push(requireString(input.skill, 'skill', ID));
+    }
     args.push('--from-agent', requireString(input.fromAgent, 'fromAgent', ID));
   } else if (action === 'skill.update') {
     for (const skill of requireArray(input.skills, 'skills')) args.push(skill);

@@ -8,7 +8,7 @@ Manage local Agent skills from DeepSeek Harness with explicit plans, shared dire
 
 - Lists supported Agents and shows what is actually detected on this machine. `agent.scan` defaults to Installed Agents and accepts `all` for other detected states.
 - Reads local skills, shared entities, links and diagnostics without changing files, and lists skills in an explicit source with read-only `skill.available`.
-- Plans add/adopt/update/remove/clean operations and applies only the exact reviewed plan hash with explicit confirmation. `skill.add` supports batch selection with `all`, `skipExisting`, `exclude`, `subdir` and `gitRef`; `skill.clean` reconciles only managed links and lock references.
+- Plans add/adopt/update/remove/clean operations and applies only the exact reviewed plan hash with explicit confirmation. `skill.add` supports batch selection with `all`, `skipExisting`, `exclude`, `subdir` and `gitRef`; `skill.adopt` supports single-skill adoption or `all: true` for every eligible skill in one Agent root; `skill.clean` reconciles only managed links and lock references.
 - Starts a guided creation Session from freshly fetched, commit-pinned workflows.
 
 ## Use it
@@ -23,4 +23,4 @@ The Host owns tool registrations, action allow-lists, subprocess calls, authenti
 
 ## Configuration and limits
 
-Ensure the Rust `skillzentrale` binary (`0.3.2` for this plugin version) is on `PATH`, or set `binaryPath` in the plugin row. Optional fields are `cacheRoot` and `timeoutMs`. There is no independent management page. `skill.clean` may report unresolved missing entities and still exit 0; it keeps installed Agents' lock references and never deletes entities. `skill.add` with `all` can overwrite same-name ordinary canonical directories unless `skipExisting` is set, without a persistent backup; review the plan first. Creation requires the Web/HTTP carrier and GitHub access; the cached action is an explicit offline choice. Creation stages live for the plugin process lifetime, and failed or cancelled turns never advance them. See the package README for the full tool table, verification steps and remaining validation limits.
+Ensure the Rust `skillzentrale` binary (`0.3.5` for this plugin version) is on `PATH`, or set `binaryPath` in the plugin row. Optional fields are `cacheRoot` and `timeoutMs`. There is no independent management page. `skill.clean` may report unresolved missing entities and still exit 0; it keeps installed Agents' lock references and never deletes entities. `skill.add` with `all` can overwrite same-name ordinary canonical directories unless `skipExisting` is set, without a persistent backup; review the plan first. Creation requires the Web/HTTP carrier and GitHub access; the cached action is an explicit offline choice. Creation stages live for the plugin process lifetime, and failed or cancelled turns never advance them. See the package README for the full tool table, verification steps and remaining validation limits.

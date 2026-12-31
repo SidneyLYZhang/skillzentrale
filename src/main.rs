@@ -240,9 +240,11 @@ struct AddArgs {
 
 #[derive(Args, Debug)]
 struct AdoptArgs {
-    skill: String,
+    skill: Option<String>,
     #[arg(long = "from-agent")]
     from_agent: String,
+    #[arg(long, help = "Adopt every skill in the selected Agent's skills root")]
+    all: bool,
     #[command(flatten)]
     scope: ScopeArgs,
     #[command(flatten)]
@@ -2548,26 +2550,486 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
     })))
 }
 
-fn adopt_skill(env: &Env, a: AdoptArgs) -> Result<Output> {
-    let scope = a.scope.one()?;
-    safe_name(&a.skill)?;
-    let def = find_agent(&a.from_agent)?;
+struct OwnershipUpdate {
+    skill: String,
+    agent: String,
+    sha256: String,
+    canonical: PathBuf,
+}
+struct AdoptionItem {
+    name: String,
+    origin: PathBuf,
+    canonical: PathBuf,
+    source_hash: String,
+    existing_hash: Option<String>,
+}
+struct ManagedAdoption {
+    name: String,
+    canonical: PathBuf,
+    sha256: String,
+}
+struct AdoptionSkip {
+    skill: String,
+    code: &'static str,
+    message: String,
+    path: Option<PathBuf>,
+}
+struct AdoptionScan {
+    items: Vec<AdoptionItem>,
+    already_managed: Vec<ManagedAdoption>,
+    skipped: Vec<AdoptionSkip>,
+    ignored_count: usize,
+    root_is_store: bool,
+}
+
+fn same_directory(left: &Path, right: &Path) -> bool {
+    if lexical_path(left) == lexical_path(right) {
+        return true;
+    }
+    matches!(
+        (fs::canonicalize(left), fs::canonicalize(right)),
+        (Ok(left), Ok(right)) if left == right
+    )
+}
+fn adoption_lock_needs_update(lock: &LockFile, update: &OwnershipUpdate) -> bool {
+    match lock.skills.get(&update.skill) {
+        None => true,
+        Some(entry) => !lock_entry_has_agent(entry, &update.agent) || entry.sha256 != update.sha256,
+    }
+}
+fn apply_ownership_updates(lock: &mut LockFile, updates: &[OwnershipUpdate]) {
+    for update in updates {
+        if let Some(entry) = lock.skills.get_mut(&update.skill) {
+            entry.sha256 = update.sha256.clone();
+            if !lock_entry_has_agent(entry, &update.agent) {
+                entry.agents.push(update.agent.clone());
+                entry.agents.sort();
+                entry.agents.dedup();
+            }
+        } else {
+            lock.skills.insert(
+                update.skill.clone(),
+                LockEntry {
+                    source: update.canonical.display().to_string(),
+                    git_ref: None,
+                    commit: None,
+                    sha256: update.sha256.clone(),
+                    skill_path: None,
+                    agents: vec![update.agent.clone()],
+                },
+            );
+        }
+    }
+}
+fn ownership_action(update: &OwnershipUpdate, lock_path: &Path) -> Action {
+    action(
+        "record_ownership",
+        &update.skill,
+        Some(&update.agent),
+        Some(lock_path),
+        None,
+        "update_lock",
+    )
+}
+fn skipped_skill_json(skipped: &[AdoptionSkip]) -> Vec<Value> {
+    skipped
+        .iter()
+        .map(|item| {
+            json!({
+                "skill": item.skill,
+                "code": item.code,
+                "message": item.message,
+                "path": item.path,
+            })
+        })
+        .collect()
+}
+fn scan_agent_adoptions(env: &Env, def: &AgentDef, scope: Scope) -> Result<AdoptionScan> {
     let store = env.store(scope);
-    let canonical = store.join(&a.skill);
-    let origin = required_agent_root(env, &def, scope)?.join(&a.skill);
+    let root = required_agent_root(env, def, scope)?;
+    let root_meta = fs::metadata(&root).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            CliError {
+                code: "AGENT_ROOT_NOT_FOUND",
+                message: format!("Agent skills root does not exist: {}", root.display()),
+                exit: 1,
+            }
+        } else {
+            ioerr("AGENT_ROOT_READ_FAILED")(error)
+        }
+    })?;
+    if !root_meta.is_dir() {
+        return err(
+            "AGENT_ROOT_NOT_DIRECTORY",
+            format!("Agent skills root is not a directory: {}", root.display()),
+        );
+    }
+    if same_directory(&root, &store) {
+        return Ok(AdoptionScan {
+            items: Vec::new(),
+            already_managed: Vec::new(),
+            skipped: Vec::new(),
+            ignored_count: 0,
+            root_is_store: true,
+        });
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&root).map_err(ioerr("AGENT_ROOT_READ_FAILED"))? {
+        entries.push(entry.map_err(ioerr("AGENT_ROOT_READ_FAILED"))?);
+    }
+    entries.sort_by_key(|entry| entry.file_name());
+
+    let mut items = Vec::new();
+    let mut already_managed = Vec::new();
+    let mut skipped = Vec::new();
+    let mut ignored_count = 0;
+    for entry in entries {
+        let origin = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            ignored_count += 1;
+            continue;
+        }
+        let meta = fs::symlink_metadata(&origin).map_err(ioerr("AGENT_ROOT_READ_FAILED"))?;
+        if is_link_meta(&meta) {
+            if let Err(error) = safe_name(&name) {
+                skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: error.code,
+                    message: error.message,
+                    path: Some(origin),
+                });
+                continue;
+            }
+            let canonical = store.join(&name);
+            if !points_to(&origin, &canonical) {
+                skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: "UNMANAGED_LINK",
+                    message: "Selected location is a link to an unrelated target".into(),
+                    path: Some(origin),
+                });
+                continue;
+            }
+            let target_is_entity = fs::symlink_metadata(&canonical)
+                .map(|meta| meta.is_dir() && !is_link_meta(&meta))
+                .unwrap_or(false);
+            if !target_is_entity {
+                skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: "MISSING_ENTITY",
+                    message: "Managed link points to a missing or invalid canonical entity".into(),
+                    path: Some(origin),
+                });
+                continue;
+            }
+            match hash_dir(&canonical) {
+                Ok(sha256) => already_managed.push(ManagedAdoption {
+                    name,
+                    canonical,
+                    sha256,
+                }),
+                Err(error) => skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: error.code,
+                    message: error.message,
+                    path: Some(origin),
+                }),
+            }
+            continue;
+        }
+        if !meta.is_dir() {
+            ignored_count += 1;
+            continue;
+        }
+        match fs::symlink_metadata(origin.join("SKILL.md")) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                ignored_count += 1;
+                continue;
+            }
+            Err(error) => {
+                skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: "SKILL_READ_FAILED",
+                    message: error.to_string(),
+                    path: Some(origin),
+                });
+                continue;
+            }
+        }
+        if let Err(error) = read_skill_meta(&origin) {
+            skipped.push(AdoptionSkip {
+                skill: name,
+                code: error.code,
+                message: error.message,
+                path: Some(origin),
+            });
+            continue;
+        }
+        let source_hash = match hash_dir(&origin) {
+            Ok(hash) => hash,
+            Err(error) => {
+                skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: error.code,
+                    message: error.message,
+                    path: Some(origin),
+                });
+                continue;
+            }
+        };
+        let canonical = store.join(&name);
+        let existing_hash = match fs::symlink_metadata(&canonical) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: "CONFLICT",
+                    message: error.to_string(),
+                    path: Some(origin),
+                });
+                continue;
+            }
+            Ok(meta) if meta.is_dir() && !is_link_meta(&meta) => match hash_dir(&canonical) {
+                Ok(hash) => Some(hash),
+                Err(error) => {
+                    skipped.push(AdoptionSkip {
+                        skill: name,
+                        code: error.code,
+                        message: error.message,
+                        path: Some(origin),
+                    });
+                    continue;
+                }
+            },
+            Ok(_) => {
+                skipped.push(AdoptionSkip {
+                    skill: name,
+                    code: "CONFLICT",
+                    message: "Canonical target is not a regular skill directory".into(),
+                    path: Some(origin),
+                });
+                continue;
+            }
+        };
+        if let Some(hash) = &existing_hash {
+            if hash != &source_hash {
+                skipped.push(AdoptionSkip {
+                    skill: name.clone(),
+                    code: "CONFLICT",
+                    message: format!("Canonical skill '{}' has different content", name),
+                    path: Some(origin),
+                });
+                continue;
+            }
+        }
+        items.push(AdoptionItem {
+            name,
+            origin,
+            canonical,
+            source_hash,
+            existing_hash,
+        });
+    }
+    Ok(AdoptionScan {
+        items,
+        already_managed,
+        skipped,
+        ignored_count,
+        root_is_store: false,
+    })
+}
+
+fn adopt_all_skills(env: &Env, a: &AdoptArgs, scope: Scope, def: &AgentDef) -> Result<Output> {
+    let scan = scan_agent_adoptions(env, def, scope)?;
+    let lock_path = env.lock_path(scope);
+    let mut lock = load_lock(env, scope)?;
+    let mut updates = Vec::new();
+    for item in &scan.items {
+        updates.push(OwnershipUpdate {
+            skill: item.name.clone(),
+            agent: def.id.clone(),
+            sha256: item.source_hash.clone(),
+            canonical: item.canonical.clone(),
+        });
+    }
+    for managed in &scan.already_managed {
+        updates.push(OwnershipUpdate {
+            skill: managed.name.clone(),
+            agent: def.id.clone(),
+            sha256: managed.sha256.clone(),
+            canonical: managed.canonical.clone(),
+        });
+    }
+    updates.retain(|update| adoption_lock_needs_update(&lock, update));
+
+    let mut actions = Vec::new();
+    for item in &scan.items {
+        if item.existing_hash.is_none() {
+            actions.push(action(
+                "adopt_entity",
+                &item.name,
+                None,
+                Some(&item.canonical),
+                Some(&item.origin),
+                "move_or_copy",
+            ));
+        }
+        actions.push(action(
+            "link",
+            &item.name,
+            Some(&def.id),
+            Some(&item.origin),
+            Some(&item.canonical),
+            "create",
+        ));
+    }
+    for update in &updates {
+        actions.push(ownership_action(update, &lock_path));
+    }
+    let skipped_actions: Vec<Action> = scan
+        .skipped
+        .iter()
+        .map(|skip| {
+            action(
+                "skip_adopt",
+                &skip.skill,
+                Some(&def.id),
+                skip.path.as_deref(),
+                None,
+                skip.code,
+            )
+        })
+        .collect();
+    let plan = make_plan_parts(scope, actions, skipped_actions);
+    let mut adopted_names: Vec<String> = scan.items.iter().map(|item| item.name.clone()).collect();
+    adopted_names.sort();
+    let mut managed_names: Vec<String> = scan
+        .already_managed
+        .iter()
+        .map(|item| item.name.clone())
+        .collect();
+    managed_names.sort();
+    let skipped_json = skipped_skill_json(&scan.skipped);
+    let reason = if scan.root_is_store {
+        Some("root_is_canonical_store")
+    } else {
+        None
+    };
+    let update_names: Vec<String> = updates.iter().map(|u| u.skill.clone()).collect();
+
+    match approve(&a.confirm, plan.clone(), "skill adopt")? {
+        Gate::Dry(plan) => {
+            return Ok(Output::planned_with(
+                plan,
+                json!({
+                    "applied": false,
+                    "agent": def.id,
+                    "scope": scope,
+                    "would_adopt": adopted_names,
+                    "already_managed": managed_names,
+                    "skipped": skipped_json,
+                    "ignored_count": scan.ignored_count,
+                    "would_record_ownership": update_names,
+                    "reason": reason,
+                }),
+            ))
+        }
+        Gate::Applied => {}
+    }
+
+    execute_adoptions(env, scope, &mut lock, &scan.items, &updates)?;
+    Ok(Output::new(json!({
+        "applied": true,
+        "plan_hash": plan.hash,
+        "agent": def.id,
+        "scope": scope,
+        "adopted": adopted_names,
+        "linked": adopted_names,
+        "already_managed": managed_names,
+        "skipped": skipped_json,
+        "ignored_count": scan.ignored_count,
+        "ownership_recorded": update_names,
+        "reason": reason,
+        "actions": plan.actions,
+    })))
+}
+
+fn adopt_single_skill(
+    env: &Env,
+    a: &AdoptArgs,
+    scope: Scope,
+    def: &AgentDef,
+    skill: &str,
+) -> Result<Output> {
+    safe_name(skill)?;
+    let store = env.store(scope);
+    let canonical = store.join(skill);
+    let origin = required_agent_root(env, def, scope)?.join(skill);
     let meta = fs::symlink_metadata(&origin).map_err(|_| CliError {
         code: "SKILL_NOT_FOUND",
         message: format!(
             "Skill '{}' was not found for agent '{}'",
-            a.skill, a.from_agent
+            skill, a.from_agent
         ),
         exit: 1,
     })?;
+    let mut lock = load_lock(env, scope)?;
+    let lock_path = env.lock_path(scope);
     if is_link_meta(&meta) {
         if points_to(&origin, &canonical) {
-            return Ok(Output::new(
-                json!({"adopted": false, "already_managed": true, "skill": a.skill}),
-            ));
+            let target_is_entity = fs::symlink_metadata(&canonical)
+                .map(|meta| meta.is_dir() && !is_link_meta(&meta))
+                .unwrap_or(false);
+            if !target_is_entity {
+                return err(
+                    "MISSING_ENTITY",
+                    "Managed link points to a missing or invalid canonical entity",
+                );
+            }
+            let sha256 = hash_dir(&canonical)?;
+            let update = OwnershipUpdate {
+                skill: skill.to_string(),
+                agent: def.id.clone(),
+                sha256,
+                canonical: canonical.clone(),
+            };
+            let updates = if adoption_lock_needs_update(&lock, &update) {
+                vec![update]
+            } else {
+                Vec::new()
+            };
+            if updates.is_empty() {
+                return Ok(Output::new(
+                    json!({"adopted": false, "already_managed": true, "skill": skill}),
+                ));
+            }
+            let actions = updates
+                .iter()
+                .map(|update| ownership_action(update, &lock_path))
+                .collect();
+            let plan = make_plan(scope, actions);
+            match approve(&a.confirm, plan.clone(), "skill adopt")? {
+                Gate::Dry(p) => {
+                    return Ok(Output::planned_with(
+                        p,
+                        json!({"adopted": false, "already_managed": true, "skill": skill, "scope": scope}),
+                    ))
+                }
+                Gate::Applied => {}
+            }
+            execute_adoptions(env, scope, &mut lock, &[], &updates)?;
+            let ownership_recorded: Vec<String> =
+                updates.iter().map(|update| update.skill.clone()).collect();
+            return Ok(Output::new(json!({
+                "adopted": false,
+                "already_managed": true,
+                "skill": skill,
+                "scope": scope,
+                "ownership_recorded": ownership_recorded,
+                "actions": plan.actions,
+            })));
         }
         return err(
             "UNMANAGED_LINK",
@@ -2596,83 +3058,295 @@ fn adopt_skill(env: &Env, a: AdoptArgs) -> Result<Output> {
         if h != &source_hash {
             return err(
                 "CONFLICT",
-                format!("Canonical skill '{}' has different content", a.skill),
+                format!("Skill '{}' already exists with different content", skill),
             );
         }
     }
+    let item = AdoptionItem {
+        name: skill.to_string(),
+        origin: origin.clone(),
+        canonical: canonical.clone(),
+        source_hash: source_hash.clone(),
+        existing_hash,
+    };
+    let update = OwnershipUpdate {
+        skill: skill.to_string(),
+        agent: def.id.clone(),
+        sha256: source_hash.clone(),
+        canonical: canonical.clone(),
+    };
+    let updates = if adoption_lock_needs_update(&lock, &update) {
+        vec![update]
+    } else {
+        Vec::new()
+    };
     let mut actions = Vec::new();
-    if existing_hash.is_none() {
+    if item.existing_hash.is_none() {
         actions.push(action(
             "adopt_entity",
-            &a.skill,
+            skill,
             None,
             Some(&canonical),
             Some(&origin),
             "move_or_copy",
         ));
     }
-    if fs::canonicalize(&origin).ok() != fs::canonicalize(&canonical).ok() {
-        actions.push(action(
-            "link",
-            &a.skill,
-            Some(&def.id),
-            Some(&origin),
-            Some(&canonical),
-            "create",
-        ));
+    actions.push(action(
+        "link",
+        skill,
+        Some(&def.id),
+        Some(&origin),
+        Some(&canonical),
+        "create",
+    ));
+    for update in &updates {
+        actions.push(ownership_action(update, &lock_path));
     }
     let plan = make_plan(scope, actions);
     match approve(&a.confirm, plan.clone(), "skill adopt")? {
         Gate::Dry(p) => return Ok(Output::planned(p)),
         Gate::Applied => {}
     }
-    if existing_hash.is_some() {
-        let backup =
-            origin
-                .parent()
-                .unwrap()
-                .join(format!(".{}.adopted-{}", a.skill, std::process::id()));
-        fs::rename(&origin, &backup).map_err(ioerr("ADOPT_FAILED"))?;
-        if let Err(e) = create_link(&canonical, &origin) {
-            let _ = fs::rename(&backup, &origin);
-            return Err(e);
-        }
-        remove_tree(&backup)?;
-    } else {
-        fs::create_dir_all(&store).map_err(ioerr("STORE_CREATE_FAILED"))?;
-        if fs::rename(&origin, &canonical).is_err() {
-            let staging = store.join(format!(".{}.adopt-{}", a.skill, std::process::id()));
-            if let Err(e) = copy_tree(&origin, &staging).and_then(|_| {
-                let copied = hash_dir(&staging)?;
-                if copied != source_hash {
-                    return err("COPY_VERIFY_FAILED", "Copied skill hash mismatch");
-                }
-                Ok(())
-            }) {
-                let _ = remove_tree(&staging);
-                return Err(e);
-            }
-            fs::rename(&staging, &canonical).map_err(ioerr("ADOPT_FAILED"))?;
-            let backup = origin.parent().unwrap().join(format!(
-                ".{}.adopt-source-{}",
-                a.skill,
-                std::process::id()
-            ));
-            fs::rename(&origin, &backup).map_err(ioerr("ADOPT_FAILED"))?;
-            if let Err(e) = create_link(&canonical, &origin) {
-                let _ = fs::rename(&backup, &origin);
-                let _ = remove_tree(&canonical);
-                return Err(e);
-            }
-            remove_tree(&backup)?;
-        } else if let Err(e) = create_link(&canonical, &origin) {
-            let _ = fs::rename(&canonical, &origin);
-            return Err(e);
+    execute_adoptions(env, scope, &mut lock, &[item], &updates)?;
+    let ownership_recorded: Vec<String> =
+        updates.iter().map(|update| update.skill.clone()).collect();
+    Ok(Output::new(json!({
+        "adopted": true,
+        "skill": skill,
+        "sha256": source_hash,
+        "scope": scope,
+        "ownership_recorded": ownership_recorded,
+        "actions": plan.actions,
+    })))
+}
+
+fn adopt_skill(env: &Env, a: AdoptArgs) -> Result<Output> {
+    let scope = a.scope.one()?;
+    let def = find_agent(&a.from_agent)?;
+    match (a.all, a.skill.as_deref()) {
+        (true, Some(_)) => err(
+            "SELECTION_CONFLICT",
+            "--all and a skill name cannot be used together",
+        ),
+        (false, None) => err("SKILL_REQUIRED", "Provide a skill name or --all"),
+        (true, None) => adopt_all_skills(env, &a, scope, &def),
+        (false, Some(skill)) => adopt_single_skill(env, &a, scope, &def, skill),
+    }
+}
+
+enum AdoptUndo {
+    RemoveLink(PathBuf),
+    MovePath { from: PathBuf, to: PathBuf },
+    RemoveEntity(PathBuf),
+}
+
+fn execute_adoptions(
+    env: &Env,
+    scope: Scope,
+    lock: &mut LockFile,
+    items: &[AdoptionItem],
+    updates: &[OwnershipUpdate],
+) -> Result<()> {
+    if items.is_empty() && updates.is_empty() {
+        return Ok(());
+    }
+    let store = env.store(scope);
+    let pid = std::process::id();
+    let mut undo = Vec::new();
+    let mut temp_paths = Vec::new();
+    let mut backups = Vec::new();
+    let mut failure: Option<CliError> = None;
+
+    if !items.is_empty() {
+        if let Err(error) = fs::create_dir_all(&store).map_err(ioerr("STORE_CREATE_FAILED")) {
+            failure = Some(error);
         }
     }
-    Ok(Output::new(
-        json!({"adopted": true, "skill": a.skill, "sha256": source_hash, "scope": scope, "actions": plan.actions}),
-    ))
+    for item in items {
+        if failure.is_some() {
+            break;
+        }
+        let backup = item
+            .origin
+            .parent()
+            .unwrap()
+            .join(format!(".{}.adopted-{pid}", item.name));
+        if fs::symlink_metadata(&backup).is_ok() {
+            failure = Some(CliError {
+                code: "CONFLICT",
+                message: format!("Adoption backup already exists: {}", backup.display()),
+                exit: 1,
+            });
+            break;
+        }
+        if item.existing_hash.is_some() {
+            if let Err(error) = fs::rename(&item.origin, &backup) {
+                failure = Some(ioerr("ADOPT_FAILED")(error));
+                break;
+            }
+            undo.push(AdoptUndo::MovePath {
+                from: backup.clone(),
+                to: item.origin.clone(),
+            });
+            backups.push(backup);
+            if let Err(error) = create_link(&item.canonical, &item.origin) {
+                failure = Some(error);
+                break;
+            }
+            undo.push(AdoptUndo::RemoveLink(item.origin.clone()));
+        } else if fs::rename(&item.origin, &item.canonical).is_ok() {
+            undo.push(AdoptUndo::MovePath {
+                from: item.canonical.clone(),
+                to: item.origin.clone(),
+            });
+            if let Err(error) = create_link(&item.canonical, &item.origin) {
+                failure = Some(error);
+                break;
+            }
+            undo.push(AdoptUndo::RemoveLink(item.origin.clone()));
+        } else {
+            let stage = store.join(format!(".{}.adopt-stage-{pid}", item.name));
+            temp_paths.push(stage.clone());
+            if let Err(error) = remove_tree(&stage) {
+                failure = Some(error);
+                break;
+            }
+            if let Err(error) = copy_tree(&item.origin, &stage) {
+                failure = Some(error);
+                break;
+            }
+            match hash_dir(&stage) {
+                Ok(copied) if copied == item.source_hash => {}
+                Ok(_) => {
+                    failure = Some(CliError {
+                        code: "COPY_VERIFY_FAILED",
+                        message: "Copied skill hash mismatch".into(),
+                        exit: 1,
+                    });
+                    break;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+            if let Err(error) = fs::rename(&stage, &item.canonical) {
+                failure = Some(ioerr("ADOPT_FAILED")(error));
+                break;
+            }
+            undo.push(AdoptUndo::RemoveEntity(item.canonical.clone()));
+            if let Err(error) = fs::rename(&item.origin, &backup) {
+                failure = Some(ioerr("ADOPT_FAILED")(error));
+                break;
+            }
+            undo.push(AdoptUndo::MovePath {
+                from: backup.clone(),
+                to: item.origin.clone(),
+            });
+            backups.push(backup);
+            if let Err(error) = create_link(&item.canonical, &item.origin) {
+                failure = Some(error);
+                break;
+            }
+            undo.push(AdoptUndo::RemoveLink(item.origin.clone()));
+        }
+    }
+
+    if failure.is_none() && !updates.is_empty() {
+        apply_ownership_updates(lock, updates);
+        if let Err(error) = write_lock(env, scope, lock) {
+            failure = Some(error);
+        }
+    }
+
+    if let Some(error) = failure {
+        let mut rollback_failures = Vec::new();
+        for action in undo.iter().rev() {
+            match action {
+                AdoptUndo::RemoveLink(path) => {
+                    if let Err(rollback_error) = remove_link(path) {
+                        rollback_failures.push(format!(
+                            "could not remove new link {}: {}",
+                            path.display(),
+                            rollback_error.message
+                        ));
+                    }
+                }
+                AdoptUndo::MovePath { from, to } => {
+                    if let Err(rollback_error) = fs::rename(from, to) {
+                        rollback_failures.push(format!(
+                            "could not restore {} from {}: {}",
+                            to.display(),
+                            from.display(),
+                            rollback_error
+                        ));
+                    }
+                }
+                AdoptUndo::RemoveEntity(path) => {
+                    if let Err(rollback_error) = remove_tree(path) {
+                        rollback_failures.push(format!(
+                            "could not remove new canonical entity {}: {}",
+                            path.display(),
+                            rollback_error.message
+                        ));
+                    }
+                }
+            }
+        }
+        for path in &temp_paths {
+            if let Err(cleanup_error) = remove_tree(path) {
+                rollback_failures.push(format!(
+                    "could not remove staging path {}: {}",
+                    path.display(),
+                    cleanup_error.message
+                ));
+            }
+        }
+        let retained: Vec<String> = backups
+            .iter()
+            .filter(|path| fs::symlink_metadata(path).is_ok())
+            .map(|path| path.display().to_string())
+            .collect();
+        let mut message = if rollback_failures.is_empty() {
+            format!("{}; rolled back adoption steps", error.message)
+        } else {
+            format!(
+                "{}; rollback incomplete: {}",
+                error.message,
+                rollback_failures.join("; ")
+            )
+        };
+        if !retained.is_empty() {
+            message.push_str(&format!("; retained paths: {}", retained.join(", ")));
+        }
+        return Err(CliError {
+            code: "PARTIAL_FAILURE",
+            message,
+            exit: error.exit,
+        });
+    }
+
+    let mut cleanup_failures = Vec::new();
+    for path in &backups {
+        if let Err(error) = remove_tree(path) {
+            cleanup_failures.push(format!("{}: {}", path.display(), error.message));
+        }
+    }
+    for path in &temp_paths {
+        if let Err(error) = remove_tree(path) {
+            cleanup_failures.push(format!("{}: {}", path.display(), error.message));
+        }
+    }
+    if !cleanup_failures.is_empty() {
+        return err(
+            "PARTIAL_FAILURE",
+            format!(
+                "Adoption applied, but cleanup of old copies failed: {}",
+                cleanup_failures.join("; ")
+            ),
+        );
+    }
+    Ok(())
 }
 
 fn managed_links(env: &Env, scope: Scope, skill: &str) -> Result<Vec<(String, PathBuf)>> {
@@ -3747,6 +4421,7 @@ fn dispatch(cli: &Cli) -> Result<Output> {
                 SkillCommand::Adopt(a) => SkillCommand::Adopt(AdoptArgs {
                     skill: a.skill.clone(),
                     from_agent: a.from_agent.clone(),
+                    all: a.all,
                     scope: a.scope.clone(),
                     confirm: a.confirm.clone(),
                 }),
@@ -4134,11 +4809,43 @@ fn render_human(command: &str, response: &Value) {
             }
             if let Some(skipped) = result["skipped"].as_array() {
                 if !skipped.is_empty() {
-                    println!(
-                        "Skipped existing: {}",
-                        skipped.iter().map(cell).collect::<Vec<_>>().join(", ")
-                    );
+                    if skipped.iter().all(|item| item.is_string()) {
+                        println!(
+                            "Skipped existing: {}",
+                            skipped.iter().map(cell).collect::<Vec<_>>().join(", ")
+                        );
+                    } else {
+                        let rows = skipped
+                            .iter()
+                            .map(|item| {
+                                vec![
+                                    cell(&item["skill"]),
+                                    cell(&item["code"]),
+                                    cell(&item["message"]),
+                                ]
+                            })
+                            .collect();
+                        table(&["SKIPPED", "SKILL", "REASON"], rows);
+                    }
                 }
+            }
+            if let Some(adopted) = result["adopted"].as_array() {
+                println!(
+                    "Adopted skills: {}",
+                    adopted.iter().map(cell).collect::<Vec<_>>().join(", ")
+                );
+            }
+            if let Some(managed) = result["already_managed"].as_array() {
+                println!(
+                    "Already managed: {}",
+                    managed.iter().map(cell).collect::<Vec<_>>().join(", ")
+                );
+            }
+            if let Some(count) = result["ignored_count"].as_u64() {
+                println!("Ignored non-skill entries: {count}");
+            }
+            if let Some(reason) = result["reason"].as_str() {
+                println!("Reason: {reason}");
             }
             render_unresolved(result);
             if result.get("added") == Some(&json!(true)) {

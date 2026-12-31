@@ -1,6 +1,6 @@
 # DSH plugin quickstart
 
-1. Install the CLI from a Release and verify `skillzentrale --version` is `0.3.2`.
+1. Install the CLI from a Release and verify `skillzentrale --version` is `0.3.5`.
 2. Install and enable `local.skillzentrale.dsh` in Plugins, then open a new Session.
 3. Ask the Agent to call read-only `skillzentrale_query` with `action: "agent.list"`; use `agent.scan` (optionally with `all: true`) to distinguish Installed Agents from other actually detected states, and `skill.available` with a source to list available skills (read-only, but may access the network); then `skill.list`.
 4. Send `/skillzentrale-create`. The localized Client action waits for the Host to fetch and verify upstream workflows and create a Session; it never sends a prompt on your behalf.

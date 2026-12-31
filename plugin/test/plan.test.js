@@ -8,6 +8,8 @@ test('query and mutation argv are allow-listed', () => {
   assert.deepEqual(buildArgs('agent.scan', { all: true, scope: 'project' }), ['agent', 'scan', '--all', '--project', '--json']);
   assert.deepEqual(buildArgs('skill.remove', { skill: 'demo', agent: 'dsh', scope: 'global' }), ['skill', 'remove', 'demo', '--agent', 'dsh', '--global', '--json']);
   assert.deepEqual(buildArgs('skill.clean', { agent: 'dsh', scope: 'project' }), ['skill', 'clean', '--agent', 'dsh', '--project', '--json']);
+  assert.deepEqual(buildArgs('skill.adopt', { all: true, fromAgent: 'dsh', scope: 'global' }), ['skill', 'adopt', '--all', '--from-agent', 'dsh', '--global', '--json']);
+  assert.deepEqual(buildArgs('skill.adopt', { skill: 'demo', fromAgent: 'dsh', scope: 'global' }), ['skill', 'adopt', 'demo', '--from-agent', 'dsh', '--global', '--json']);
   assert.deepEqual(buildArgs('skill.available', { source: 'repo', subdir: 'skills', gitRef: 'main', exclude: ['a*', 'b'] }), [
     'skill', 'add', 'repo', '--list', '--subdir', 'skills', '--ref', 'main', '--exclude', 'a*', '--exclude', 'b', '--json',
   ]);
@@ -23,6 +25,7 @@ test('query and mutation argv are allow-listed', () => {
   assert.throws(() => buildArgs('skill.add', { source: 'repo', all: true, agents: [], scope: 'global' }), /1 to 64/);
   assert.throws(() => buildArgs('skill.add', { source: 'repo', skills: ['x'], agents: ['dsh'], skipExisting: 'yes', scope: 'global' }), /boolean/);
   assert.throws(() => buildArgs('skill.available', { source: 'repo', scope: 'global' }), /unsupported|scope/i);
+  assert.throws(() => buildArgs('skill.adopt', { all: true, skill: 'demo', fromAgent: 'dsh', scope: 'global' }), /mutually exclusive/);
 });
 
 test('apply requires a matching plan hash and explicit confirmation', async () => {

@@ -57,7 +57,7 @@ cargo install --path .
 skillzentrale --version
 ```
 
-`skillzentrale --version` 应显示 `skillzentrale 0.3.2`。
+`skillzentrale --version` 应显示 `skillzentrale 0.3.5`。
 
 DSH 插件通过可执行文件名 `skillzentrale` 调用 CLI，不经过 shell。默认从 `PATH` 查找该程序；若不是用 `cargo install` 安装，请把 `target/release` 加入 `PATH`，或按插件配置中提供的二进制路径选项指向可执行文件。
 
@@ -138,20 +138,31 @@ skillzentrale skill add ./skills -s example -s other -a dsh -a codex -g -y
 
 ### 接管已有技能
 
-当 DSH 或其他 Agent 中已有普通技能目录，可以把它纳入统一管理：
+当 DSH 或其他 Agent 中已有普通技能目录，可以接管单个技能：
 
 ```sh
 skillzentrale skill adopt example --from-agent dsh --global --dry-run
 skillzentrale skill adopt example --from-agent dsh --global --yes
 ```
 
+也可以一次性接管该 Agent 当前 scope 下的全部可接管技能：
+
+```sh
+skillzentrale skill adopt --from-agent dsh --all --global --dry-run
+skillzentrale skill adopt --from-agent dsh --all --global --yes
+```
+
 `adopt` 先计算内容哈希：
 
 - 规范库没有同名实体时，移动到规范库；跨卷时复制并完成完整校验后才删除源。
 - 规范库已有同哈希实体时，只补充受管链接。
-- 同名但内容不同会停止并显示冲突，不会合并或覆盖。
+- 同名但内容不同：单技能接管停止并报 `CONFLICT`；`--all` 跳过该技能、报告 `skipped` 并继续其他技能，不合并或覆盖。
+- 已是受管链接：幂等无操作；会补全缺失的锁归属。
+- 第三方链接：单技能报错；`--all` 记为 `skipped`/`UNMANAGED_LINK`，不跟随、不删除。
 
-未明确选择的目录和链接保持不变。已有第三方链接先作为外部内容识别，不会被自动删除或改写。
+`--all` 与单个 `<skill>` 互斥，一次只处理一个 Agent，scope 必须明确。它只扫描技能根的直接子目录；隐藏条目、普通文件和无 `SKILL.md` 的目录忽略并计入 `ignored_count`；有 `SKILL.md` 但元数据无效或目录名不合规的项报告为 `skipped`。Agent 根就是 Canonical Store 时返回成功空操作及 `root_is_canonical_store`；根不存在时报错。
+
+实际要迁移、补链或更新锁的项目会进入同一个确认计划和事务，写入失败会回滚本批次已做改动并报告 `PARTIAL_FAILURE`，无法恢复的旧副本保留并报告路径。成功结果逐个列出 `adopted`、`already_managed`、`skipped` 及原因，并给出 `ignored_count`；冲突跳过不算执行失败。单技能与批量接管都会记录或补全锁归属：新条目以本地 Canonical 实体绝对路径为来源，`commit`、`git_ref`、`skill_path` 为空；已有条目的来源元数据保留，仅补齐 Agent 与必要哈希；被跳过的技能不改锁。
 
 ### 更新
 
@@ -234,7 +245,7 @@ plugin_manager(action="install_bundle", target="<绝对路径>/skillzentrale/plu
 
 安装后检查插件标题、中文/英文描述、图标和诊断，并查看依赖版本是否兼容。插件不要求 Node.js 依赖安装或构建步骤。首次运行 CLI 前确保它已在 `PATH` 中。
 
-本版本插件为 `0.3.2`，需要 `skillzentrale` 0.3.2 CLI 才能使用新增的查询、批量安装与清理动作。
+本版本插件为 `0.3.5`，需要 `skillzentrale` 0.3.5 CLI 才能使用查询、批量安装、批量接管与清理动作。
 
 ### 插件能做什么
 
@@ -276,6 +287,7 @@ CLI 没有创建命令；创建入口在 DSH 中。流程保留用户明确确�
 - **Windows 链接创建失败**：确认目标为本地卷目录并检查权限。不要手工复制一份到 Agent 目录来掩盖错误；使用 `doctor` 检查状态后重试 `agent redirect` 或安装。
 - **`agent scan` 看不到某个 Agent**：默认只列 Installed Agent；用 `agent scan --all` 查看仅配置或仅命令的记录，并用 `agent list` 对照完整目录。项目级状态需要当前目录的项目 Skills Root 至少有一个直接条目；`agent show <id> --project` 的空结果不是错误。
 - **同名技能冲突**：普通 `--skill` 遇到不同内容会停止，`--all` 在未使用 `--skip-existing` 时会覆盖规范库同名普通目录。先查看双方哈希和路径，并用 `--dry-run --json` 检查计划；符号链接/Junction 实体和非受管 Agent 目标不会被覆盖，也不会自动合并。
+- **`skill add` 报 `Unmanaged target already exists`**：Agent 根中存在普通副本或第三方链接。先用 `skill adopt <skill> --from-agent <agent> --global|--project --yes` 处理单个技能，或用 `skill adopt --from-agent <agent> --all --global|--project --yes` 接管全部可接管技能，再重试安装；不要手工删除或绕过冲突。
 - **`skill add --all` 覆盖了本地修改**：这是未使用 `--skip-existing` 时的明确语义。先用 `--dry-run --json` 检查 `old_sha256`/`new_sha256`，需要保留时加 `--skip-existing` 或改用 `--skill`。
 - **`--list` 不接受 Agent、scope 或 `--skip-existing`**：它只接受来源、`--subdir`、`--ref`、`--exclude` 与 `--json`。`--all` 与 `--skill` 并用，或显式 `--skill` 同时被 `--exclude` 排除，都会返回 `SELECTION_CONFLICT`。
 - **`--skip-existing` 跳过了技能**：只要规范库或任一目标 Agent 根存在同名条目（包括断链、无效或未受管项）就跳过整个技能；先检查并处理该路径。

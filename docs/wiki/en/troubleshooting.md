@@ -6,6 +6,7 @@
 - **`UNKNOWN_AGENT`**: fix the ID or use a compatibility alias; unknown filters fail instead of returning an empty success.
 - **`INVALID_CONFIG` / `CONFIG_*`**: inspect `version: 1` and fields in `~/.skillzentrale/config.json`; corrupt configuration is not ignored.
 - **`CONFLICT`**: ordinary `--skill` found different content with the same name in the canonical store, or any write met a symlink/Junction entity, a non-directory canonical path, or an unmanaged Agent target. `--all` overwrites only same-name ordinary directories in the Canonical Store. Inspect paths and hashes; no merge is attempted.
+- **`CONFLICT` / `Unmanaged target already exists`**: the Agent root contains an ordinary copy or third-party link. Adopt one skill with `skill adopt <skill> --from-agent <agent> --global|--project --yes`, or all eligible skills with `skill adopt --from-agent <agent> --all --global|--project --yes`, then retry the install.
 - **`MODIFIED` / `LOCK_MODIFIED`**: local content differs from the lock. Keep the edit and use doctor rather than overwriting it.
 - **`AGENT_SCOPE_UNSUPPORTED`**: that Agent has no root for the requested scope; project-only adapters reject global operations.
 - **`LINK_CREATE_FAILED`**: check local-volume targets, permissions and collisions. Windows Junction does not support mapped network drives; do not mask this with manual copies.
@@ -21,4 +22,4 @@
 - **Creation failed or no result**: inspect the localized Client receipt and Host error code; verify GitHub and home-directory permissions. Do not blind-retry. If a verified cache exists, explicitly use `/skillzentrale-create-cached`.
 - **No implement after grill**: it requires a real `/grill-with-docs` invocation and a normally completed turn. Cancel/error/ordinary messages do not advance; check winner conflicts.
 - **No message after creation**: this is intentional. Open the returned Session and personally send `/grill-with-docs`, then `/implement`.
-- **Old version reported**: `skillzentrale --version` must be 0.3.2. Replace old binaries with the matching v0.3.2 archive and recompose the plugin.
+- **Old version reported**: `skillzentrale --version` must be 0.3.5. Replace old binaries with the matching v0.3.5 archive and recompose the plugin.

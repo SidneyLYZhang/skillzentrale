@@ -49,3 +49,12 @@
 - 所有版本标识更新为 `0.3.0`，文档说明新参数、清理边界、插件动作与限制；不伪造已发布 Release。
 - 使用已确认的三个公共 seam：CLI 进程边界、DSH 插件公开注册边界、既有上游刷新边界。新行为通过真实临时目录、CLI JSON/人类输出、文件系统与插件注册调用验证。
 - 执行 `cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets --all-features`、Node 插件测试、插件校验与 Release 构建。不提交、打标签、推送或发布。
+
+## 6. 批量接管（v0.3.5，Q1–Q9）
+
+- `skill adopt --from-agent <id> --all --global|--project` 一次处理一个 Agent 的一个 scope，并与单技能 `<skill>` 参数互斥；单技能用法保持兼容。沿用计划、`--dry-run`、TTY 确认、`--yes` 与计划哈希。
+- 只扫描该 Agent 技能根的直接子目录：`.` 开头条目、普通文件、无 `SKILL.md` 的目录忽略并计入 `ignored_count`；有 `SKILL.md` 但无效或目录名不合规的项记为 `skipped`。根目录等于 Canonical Store 时成功空操作并返回 `root_is_canonical_store`；根不存在报 `AGENT_ROOT_NOT_FOUND`；空根成功空操作。
+- 中心库没有同名实体时移动/复制实体并建链；同哈希时只补链；已是受管链接幂等；中心库不同内容、非法 Canonical 目标与第三方链接均跳过并报告，不覆盖、不删除、不阻断其他技能。冲突跳过不算执行失败。
+- 实际要迁移、补链或更新锁的项目组成一个计划；执行中任一写入或锁写入失败，回滚本批次已做移动/复制/链接并返回 `PARTIAL_FAILURE`，无法恢复的旧副本保留并报告路径，不静默删除。成功结果列出 `adopted`、`already_managed`、`skipped` 及原因、`ignored_count`。
+- 单技能与批量接管都确保锁归属：新条目以 Canonical 实体绝对路径为 `source`，`commit`、`git_ref`、`skill_path` 为空，记录当前 `sha256` 与 Agent；已有条目保留来源元数据，补充当前 Agent 与必要哈希。被跳过技能不改锁；锁更新进入计划和事务。
+- DSH 插件 `skillzentrale_mutate` 的 `skill.adopt` 支持 `all: true` 与 `skill` 互斥，`fromAgent` 与 `scope` 仍必填，并保持先 plan、再精确计划哈希与 `confirm=true` apply。保留 ADR 0001–0004，新增 ADR 0005 记录批量接管边界与冲突策略；版本统一到 `0.3.5`。

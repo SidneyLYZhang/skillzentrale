@@ -28,6 +28,10 @@ _Avoid_: Installation Location
 将已有 **Skill** 纳入 **Canonical Store** 及其受管链接的过程。
 _Avoid_: Merge, Copy-only Install
 
+**Batch Adoption**:
+在单个 **Agent** 的指定 **Skill Scope** 中接管全部可接管 **Skill** 的操作；各技能独立判定，冲突项不改变现状。
+_Avoid_: Bulk Import, Merge
+
 **Agent Redirect**:
 将指定 **Agent** 的 **Skills Root** 改到另一个位置的操作。
 _Avoid_: Skill Install, Skill Update

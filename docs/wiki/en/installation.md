@@ -2,7 +2,7 @@
 
 ## Download a Release
 
-Rust is not required and there is no source-build installation procedure. Open the [v0.3.2 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.2) and select the archive for your operating system and architecture:
+Rust is not required and there is no source-build installation procedure. Open the [v0.3.5 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.5) and select the archive for your operating system and architecture:
 
 | Platform | Archive |
 | --- | --- |
@@ -24,4 +24,4 @@ Ensure `%USERPROFILE%\.local\bin` is on your user PATH, then open a new terminal
 
 ## Verify, upgrade and uninstall
 
-`skillzentrale --version` must print `skillzentrale 0.3.2`. Run `skillzentrale --help` and the read-only `skillzentrale agent scan`. To upgrade, download and verify the newer Release archive, replace the binary and open a new terminal. To uninstall the program, remove `~/.local/bin/skillzentrale` (or `skillzentrale.exe`). Removing the binary does not delete shared skills, links or `~/.skillzentrale`; clean those separately with care.
+`skillzentrale --version` must print `skillzentrale 0.3.5`. Run `skillzentrale --help` and the read-only `skillzentrale agent scan`. To upgrade, download and verify the newer Release archive, replace the binary and open a new terminal. To uninstall the program, remove `~/.local/bin/skillzentrale` (or `skillzentrale.exe`). Removing the binary does not delete shared skills, links or `~/.skillzentrale`; clean those separately with care.

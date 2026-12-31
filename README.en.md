@@ -57,7 +57,7 @@ cargo install --path .
 skillzentrale --version
 ```
 
-`skillzentrale --version` must print `skillzentrale 0.3.2`.
+`skillzentrale --version` must print `skillzentrale 0.3.5`.
 
 The DSH plugin invokes `skillzentrale` directly with an argument array, never through a shell. It searches `PATH` by default. If you did not use `cargo install`, add `target/release` to `PATH` or set `binaryPath` in the plugin row's configuration.
 
@@ -136,20 +136,33 @@ Normal installation uses **per-skill directory links**: Junction on Windows and 
 
 Batch installation and source listing take inspiration from `vercel-labs/skills` v1.13.1, but to protect the shared canonical store they deliberately **do not adopt** upstream's `--copy`, `--symlink`, or `--rename`, the `--all` behavior that selects every Agent and skips confirmation, or a copy fallback when link creation fails. Upstream has neither `--skip-existing` nor `--dry-run`.
 
-### Adopt an existing skill
+### Adopt existing skills
+
+Adopt one skill from an Agent's skills root:
 
 ```sh
 skillzentrale skill adopt example --from-agent dsh --global --dry-run
 skillzentrale skill adopt example --from-agent dsh --global --yes
 ```
 
+Or adopt every eligible skill in that Agent's current scope:
+
+```sh
+skillzentrale skill adopt --from-agent dsh --all --global --dry-run
+skillzentrale skill adopt --from-agent dsh --all --global --yes
+```
+
 `adopt` compares content hashes first:
 
 - If the canonical store has no such name, the entity is moved there. Across volumes it is copied, fully verified, and only then removed from the source.
 - If the canonical entity has the same hash, only the managed link is added.
-- If the same name has different content, adoption stops with a conflict; nothing is merged or overwritten.
+- If the same name has different content, single-skill adoption stops with `CONFLICT`; with `--all`, that skill is reported under `skipped` and the other skills continue. Nothing is merged or overwritten.
+- An already managed link is an idempotent no-op, while missing lock ownership is backfilled.
+- A third-party link fails single adoption; with `--all` it is reported as `skipped`/`UNMANAGED_LINK` and is neither followed nor deleted.
 
-Unselected directories and links are untouched. External links are reported, not automatically removed or rewritten.
+`--all` is mutually exclusive with a single `<skill>`, operates on one Agent at a time, and still requires an explicit scope. It scans only direct children of the skills root: hidden entries, regular files, and directories without `SKILL.md` are ignored and counted in `ignored_count`; entries with `SKILL.md` but invalid metadata or an unsafe directory name are reported as `skipped`. A root equal to the Canonical Store returns a successful no-op with `root_is_canonical_store`; a missing root is an error.
+
+Every actual migration, link creation, or lock update is part of one confirmation plan and transaction. An apply failure rolls back changes from this batch and reports `PARTIAL_FAILURE`; old copies that cannot be restored are retained and reported by path. Successful output lists `adopted`, `already_managed`, and `skipped` with reasons, plus `ignored_count`; conflicts skipped this way are not execution failures. Both single and batch adoption record or backfill lock ownership: new entries use the local canonical entity's absolute path as their source with null `commit`, `git_ref`, and `skill_path`; existing entries retain their source metadata and only gain the Agent and current hash. Skipped skills do not change the lock.
 
 ### Update
 
@@ -232,7 +245,7 @@ plugin_manager(action="install_bundle", target="<absolute-path>/skillzentrale/pl
 
 Then inspect the plugin title, localized descriptions, icon, and diagnostics, and confirm the DSH version requirement. There are no Node.js dependencies to install or build step for the plugin. Make sure the CLI is on `PATH` before use.
 
-This plugin version is `0.3.2` and requires the `skillzentrale` 0.3.2 CLI for the new query, batch-install, and cleanup actions.
+This plugin version is `0.3.5` and requires the `skillzentrale` 0.3.5 CLI for queries, batch install, batch adopt, and cleanup.
 
 ### Plugin behavior
 
@@ -274,6 +287,7 @@ All three skills are pinned to the same resolved full commit in an immutable cac
 - **Windows link creation fails**: verify the target is a local-volume directory and check permissions. Do not hide the error by copying files manually; run `doctor`, then retry the explicit redirect or install.
 - **An Agent is missing from `scan`**: only Installed Agents are listed by default; use `agent scan --all` for configuration-only or command-only records and compare with the full catalog from `agent list`. Project-scope status requires at least one direct entry in the current directory's project Skills Root; an empty result from `agent show <id> --project` is not an error.
 - **Same-name conflict**: ordinary `--skill` stops on different content, while `--all` overwrites same-name ordinary directories in the Canonical Store unless `--skip-existing` is used. Inspect both hashes and paths and use `--dry-run --json`; symlink/Junction entities and unmanaged Agent targets are never overwritten, and no automatic merge occurs.
+- **`skill add` reports `Unmanaged target already exists`**: the Agent root contains an ordinary copy or third-party link. Adopt one skill with `skill adopt <skill> --from-agent <agent> --global|--project --yes`, or every eligible skill with `skill adopt --from-agent <agent> --all --global|--project --yes`, then retry the install; do not delete the target or bypass the conflict manually.
 - **`skill add --all` overwrote local modifications**: that is the explicit semantics without `--skip-existing`. Inspect `old_sha256`/`new_sha256` with `--dry-run --json` first, and add `--skip-existing` or use `--skill` when the local content must be kept.
 - **`--list` rejects agents, scope, or `--skip-existing`**: it accepts only the source, `--subdir`, `--ref`, `--exclude`, and `--json`. Using `--all` with `--skill`, or naming an explicitly selected `--skill` in `--exclude`, returns `SELECTION_CONFLICT`.
 - **`--skip-existing` skipped a skill**: a same-name item exists in the Canonical Store or a target Agent root (including broken, invalid, or unmanaged entries), so the whole skill is skipped; inspect and resolve that path first.

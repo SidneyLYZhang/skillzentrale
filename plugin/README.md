@@ -12,7 +12,7 @@ Skillzentrale adds local skill management to DeepSeek Harness. The Host half own
 ## Requirements and installation
 
 - DSH `0.4.0-rc.1` (declared as `engines.dsh: ^0.4.0-rc.1`).
-- This plugin version is `0.3.2`; it requires the matching `skillzentrale` 0.3.2 Rust CLI on `PATH`, or `binaryPath` in this plugin row's configuration. No npm dependencies or install scripts are required.
+- This plugin version is `0.3.5`; it requires the matching `skillzentrale` 0.3.5 Rust CLI on `PATH`, or `binaryPath` in this plugin row's configuration. No npm dependencies or install scripts are required.
 - Install from **Plugins → Add plugin → local directory** (or unzip the Release plugin archive and select that directory). Enable the row, then open a new Session. Do not add obsolete `dsh.meta`, `dsh-plugin.json` or host-descriptor files; the installed DSH 0.4 contract uses the bundle manifest, `engines.dsh`, locale metadata, icon and `meta.detail`.
 
 ## Usage
@@ -22,7 +22,7 @@ Skillzentrale adds local skill management to DeepSeek Harness. The Host half own
 | `/skillzentrale-create` | Fetch and verify the latest upstream commit, cache it immutably, then create a Session inheriting the caller's Workspace and preset. Show the receipt and next step; send no prompt. |
 | `/skillzentrale-create-cached` | Same flow, but explicitly permits reusing the last verified cached commit when GitHub is unavailable. |
 | `skillzentrale_query` tool | Read-only actions: `agent.scan` (optional `all`), `agent.list`, `agent.show`, `skill.list`, `skill.show`, `skill.available`, `doctor`. `skill.available` runs `skill add --list` with `source`, `subdir`, `gitRef`, and `exclude`; it may access local or Git sources but never mutates. Scope is forwarded for scope-aware queries that support it. |
-| `skillzentrale_mutate` tool | `plan` calls the CLI preview; `apply` re-plans, requires the exact `expectedPlanHash` plus `confirm=true`. Allowed operations: `skill.add`, `skill.adopt`, `skill.update`, `skill.remove`, `skill.clean`. `skill.add` accepts `all`, `skills`, `skipExisting`, `exclude`, `subdir`, and `gitRef`; `agents` and explicit scope remain required, and `all` and `skills` are mutually exclusive. `skill.clean` requires scope and accepts optional `agent`. |
+| `skillzentrale_mutate` tool | `plan` calls the CLI preview; `apply` re-plans, requires the exact `expectedPlanHash` plus `confirm=true`. Allowed operations: `skill.add`, `skill.adopt`, `skill.update`, `skill.remove`, `skill.clean`. `skill.add` accepts `all`, `skills`, `skipExisting`, `exclude`, `subdir`, and `gitRef`; `agents` and explicit scope remain required, and `all` and `skills` are mutually exclusive. `skill.adopt` accepts `skill` or `all: true` (mutually exclusive), `fromAgent`, and scope. `skill.clean` requires scope and accepts optional `agent`. |
 
 Parameter names are camelCase (`skipExisting`, `gitRef`, `fromAgent`, `expectedPlanHash`). The plugin never exposes `--yes`, skill-root redirection, or shared-entity purge. Project operations use the calling Agent's working directory. The two tools above are the entire tool surface; there is no management page.
 
@@ -53,7 +53,7 @@ Set these on the plugin row's `config`:
 
 1. Confirm the plugin appears enabled in Plugins with English or Chinese metadata and icon.
 2. In a new Session call `skillzentrale_query` with `action: "agent.list"`; verify JSON/table output and no mutations. Check `agent.scan` with `all: true` and `skill.available` against a known local source; the latter is still read-only.
-3. Verify `skillzentrale_mutate` rejects apply without matching plan hash and confirm, and does not offer `--yes`, redirect, or purge. Preview `skill.add` with `all` and `skill.clean`; confirm plan hashes bind the reviewed arguments.
+3. Verify `skillzentrale_mutate` rejects apply without matching plan hash and confirm, and does not offer `--yes`, redirect, or purge. Preview `skill.add` with `all`, `skill.adopt` with `all`, and `skill.clean`; confirm plan hashes bind the reviewed arguments.
 4. Switch DSH language between English and Chinese; the next command menu pass and the next create result should use that language, with English fallback.
 5. Run `/skillzentrale-create`; verify a new Session appears, the receipt contains session ID, commit, digest and `promptSent: false`, and no message was automatically sent. Then personally exercise `/grill-with-docs` and `/implement` in order.
 
