@@ -1319,9 +1319,9 @@ fn skill_candidates(root: &Path, subdir: Option<&Path>) -> Result<Vec<PathBuf>> 
     walk(&base, 0, &mut candidates);
     Ok(candidates)
 }
-fn discover(
+fn discover_matching(
     root: &Path,
-    wanted: &[String],
+    wanted: Option<&[String]>,
     subdir: Option<&Path>,
     commit: Option<&str>,
     original_source: &str,
@@ -1330,50 +1330,9 @@ fn discover(
     let mut found = BTreeMap::new();
     for dir in candidates {
         let (name, _) = read_skill_meta(&dir)?;
-        if wanted.contains(&name) {
-            if found.contains_key(&name) {
-                return err(
-                    "AMBIGUOUS_SKILL",
-                    format!("Multiple skills named '{name}' in source"),
-                );
-            }
-            let rel = dir
-                .strip_prefix(root)
-                .ok()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            found.insert(
-                name.clone(),
-                FoundSkill {
-                    dir,
-                    relative_dir: rel,
-                    commit: commit.map(str::to_string),
-                    source: original_source.to_string(),
-                    sha256: String::new(),
-                },
-            );
+        if wanted.map(|names| !names.contains(&name)).unwrap_or(false) {
+            continue;
         }
-    }
-    for w in wanted {
-        if !found.contains_key(w) {
-            return err(
-                "SKILL_NOT_FOUND",
-                format!("Requested skill '{w}' was not found in the source"),
-            );
-        }
-    }
-    Ok(found)
-}
-fn discover_all(
-    root: &Path,
-    subdir: Option<&Path>,
-    commit: Option<&str>,
-    original_source: &str,
-) -> Result<BTreeMap<String, FoundSkill>> {
-    let candidates = skill_candidates(root, subdir)?;
-    let mut found = BTreeMap::new();
-    for dir in candidates {
-        let (name, _) = read_skill_meta(&dir)?;
         if found.contains_key(&name) {
             return err(
                 "AMBIGUOUS_SKILL",
@@ -1396,7 +1355,34 @@ fn discover_all(
             },
         );
     }
+    if let Some(wanted) = wanted {
+        for name in wanted {
+            if !found.contains_key(name) {
+                return err(
+                    "SKILL_NOT_FOUND",
+                    format!("Requested skill '{name}' was not found in the source"),
+                );
+            }
+        }
+    }
     Ok(found)
+}
+fn discover(
+    root: &Path,
+    wanted: &[String],
+    subdir: Option<&Path>,
+    commit: Option<&str>,
+    original_source: &str,
+) -> Result<BTreeMap<String, FoundSkill>> {
+    discover_matching(root, Some(wanted), subdir, commit, original_source)
+}
+fn discover_all(
+    root: &Path,
+    subdir: Option<&Path>,
+    commit: Option<&str>,
+    original_source: &str,
+) -> Result<BTreeMap<String, FoundSkill>> {
+    discover_matching(root, None, subdir, commit, original_source)
 }
 struct FoundSkill {
     dir: PathBuf,
@@ -1966,47 +1952,81 @@ fn excluded_by(name: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|pattern| glob_matches(pattern, name))
 }
 
+fn list_available_skills(a: &AddArgs, excludes: &[String]) -> Result<Output> {
+    if !a.skills.is_empty()
+        || a.all
+        || !a.agents.is_empty()
+        || a.skip_existing
+        || a.scope.global
+        || a.scope.project
+        || a.confirm.dry_run
+        || a.confirm.yes
+        || a.confirm.plan_hash.is_some()
+    {
+        return err(
+            "LIST_ARGUMENT_CONFLICT",
+            "--list only accepts source, --subdir, --ref, --exclude and --json",
+        );
+    }
+    let acquired = acquire(&a.source, a.git_ref.as_deref(), None)?;
+    let discovered = discover_all(
+        &acquired.repo,
+        a.subdir.as_deref(),
+        acquired.commit.as_deref(),
+        &acquired.original_source,
+    )?;
+    if discovered.is_empty() {
+        return err("SKILL_NOT_FOUND", "No skills were found in the source");
+    }
+    let available: Vec<Value> = discovered
+        .iter()
+        .filter(|(name, _)| !excluded_by(name, excludes))
+        .map(|(name, skill)| {
+            let description = read_skill_meta(&skill.dir)?.1;
+            Ok(json!({
+                "name": name,
+                "description": description,
+                "path": skill.relative_dir.replace('\\', "/"),
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Output::new(json!({"available": available})))
+}
+fn finish_add_noop(
+    plan: Plan,
+    agents: &[String],
+    skipped: &[String],
+    confirm: &ConfirmArgs,
+) -> Result<Output> {
+    let scope = plan.scope;
+    match approve(confirm, plan.clone(), "skill add")? {
+        Gate::Dry(plan) => Ok(Output::planned_with(
+            plan,
+            json!({"applied": false, "skills": [], "skipped": skipped}),
+        )),
+        Gate::Applied => Ok(Output::new(json!({
+            "applied": true, "plan_hash": plan.hash, "skills": [], "agents": agents,
+            "scope": scope, "actions": [], "skipped": skipped,
+        }))),
+    }
+}
+
+struct StagedEntity {
+    canonical: PathBuf,
+    stage: PathBuf,
+    backup: PathBuf,
+    overwrite: bool,
+}
+struct CommittedEntity {
+    canonical: PathBuf,
+    backup: PathBuf,
+    overwrite: bool,
+}
+
 fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
     let excludes = parse_exclude_patterns(&a.excludes)?;
     if a.list {
-        if !a.skills.is_empty()
-            || a.all
-            || !a.agents.is_empty()
-            || a.skip_existing
-            || a.scope.global
-            || a.scope.project
-            || a.confirm.dry_run
-            || a.confirm.yes
-            || a.confirm.plan_hash.is_some()
-        {
-            return err(
-                "LIST_ARGUMENT_CONFLICT",
-                "--list only accepts source, --subdir, --ref, --exclude and --json",
-            );
-        }
-        let acquired = acquire(&a.source, a.git_ref.as_deref(), None)?;
-        let discovered = discover_all(
-            &acquired.repo,
-            a.subdir.as_deref(),
-            acquired.commit.as_deref(),
-            &acquired.original_source,
-        )?;
-        if discovered.is_empty() {
-            return err("SKILL_NOT_FOUND", "No skills were found in the source");
-        }
-        let available: Vec<Value> = discovered
-            .iter()
-            .filter(|(name, _)| !excluded_by(name, &excludes))
-            .map(|(name, skill)| {
-                let description = read_skill_meta(&skill.dir)?.1;
-                Ok(json!({
-                    "name": name,
-                    "description": description,
-                    "path": skill.relative_dir.replace('\\', "/"),
-                }))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        return Ok(Output::new(json!({"available": available})));
+        return list_available_skills(&a, &excludes);
     }
 
     let scope = a.scope.one()?;
@@ -2074,16 +2094,7 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
     let store = env.store(scope);
     if found.is_empty() {
         let plan = make_plan(scope, Vec::new());
-        if a.confirm.dry_run {
-            return Ok(Output::planned_with(
-                plan,
-                json!({"applied": false, "skills": [], "skipped": []}),
-            ));
-        }
-        return Ok(Output::new(json!({
-            "applied": true, "plan_hash": plan.hash, "skills": [], "agents": agents,
-            "scope": scope, "actions": [], "skipped": [],
-        })));
+        return finish_add_noop(plan, &agents, &[], &a.confirm);
     }
 
     let mut agent_roots = Vec::new();
@@ -2120,16 +2131,7 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
     let installed_names: Vec<String> = found.keys().cloned().collect();
     if installed_names.is_empty() {
         let plan = make_plan_parts(scope, Vec::new(), skipped_actions);
-        if a.confirm.dry_run {
-            return Ok(Output::planned_with(
-                plan,
-                json!({"applied": false, "skills": [], "skipped": skipped_names}),
-            ));
-        }
-        return Ok(Output::new(json!({
-            "applied": true, "plan_hash": plan.hash, "skills": [], "agents": agents,
-            "scope": scope, "actions": [], "skipped": skipped_names,
-        })));
+        return finish_add_noop(plan, &agents, &skipped_names, &a.confirm);
     }
 
     let mut actions = Vec::new();
@@ -2222,8 +2224,8 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
     }
 
     let mut lock = load_lock(env, scope)?;
-    let mut prepared: Vec<(String, PathBuf, PathBuf, PathBuf, bool)> = Vec::new();
     let pid = std::process::id();
+    let mut prepared: Vec<StagedEntity> = Vec::new();
     for act in &plan.actions {
         if act.kind != "create_entity" && act.kind != "overwrite_entity" {
             continue;
@@ -2236,73 +2238,143 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
         };
         let stage = store.join(format!(".{}.stage-{pid}", act.skill));
         let backup = store.join(format!(".{}.backup-{pid}", act.skill));
-        let _ = remove_tree(&stage);
-        let _ = remove_tree(&backup);
-        if let Err(error) = (|| -> Result<()> {
+        if fs::symlink_metadata(&backup).is_ok() {
+            let mut cleanup_failures = Vec::new();
+            for pending in &prepared {
+                if let Err(error) = remove_tree(&pending.stage) {
+                    cleanup_failures.push(format!(
+                        "{}: {}",
+                        pending.stage.display(),
+                        error.message
+                    ));
+                }
+            }
+            let mut message = format!(
+                "A recovery backup already exists and was not overwritten: {}",
+                backup.display()
+            );
+            if !cleanup_failures.is_empty() {
+                message.push_str(&format!(
+                    "; staged path cleanup incomplete: {}",
+                    cleanup_failures.join("; ")
+                ));
+            }
+            return err("PARTIAL_FAILURE", message);
+        }
+        let stage_result = (|| -> Result<()> {
+            remove_tree(&stage)?;
             fs::create_dir_all(&store).map_err(ioerr("STORE_CREATE_FAILED"))?;
             copy_tree(&source, &stage)
-        })() {
-            for (_, _, pending_stage, _, _) in &prepared {
-                let _ = remove_tree(pending_stage);
+        })();
+        if let Err(error) = stage_result {
+            let mut cleanup_failures = Vec::new();
+            for pending in &prepared {
+                if let Err(cleanup_error) = remove_tree(&pending.stage) {
+                    cleanup_failures.push(format!(
+                        "{}: {}",
+                        pending.stage.display(),
+                        cleanup_error.message
+                    ));
+                }
             }
-            let _ = remove_tree(&stage);
+            if let Err(cleanup_error) = remove_tree(&stage) {
+                cleanup_failures.push(format!("{}: {}", stage.display(), cleanup_error.message));
+            }
+            let message = if cleanup_failures.is_empty() {
+                format!("{}; no entities were committed", error.message)
+            } else {
+                format!(
+                    "{}; no entities were committed; cleanup incomplete: {}",
+                    error.message,
+                    cleanup_failures.join("; ")
+                )
+            };
             return Err(CliError {
-                code: error.code,
-                message: format!(
-                    "{}; rollback attempted for staged paths, no entities were committed",
-                    error.message
-                ),
+                code: if cleanup_failures.is_empty() {
+                    error.code
+                } else {
+                    "PARTIAL_FAILURE"
+                },
+                message,
                 exit: error.exit,
             });
         }
-        prepared.push((
-            act.skill.clone(),
+        prepared.push(StagedEntity {
             canonical,
             stage,
             backup,
-            act.kind == "overwrite_entity",
-        ));
+            overwrite: act.kind == "overwrite_entity",
+        });
     }
 
-    let mut committed: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
+    let mut committed: Vec<CommittedEntity> = Vec::new();
+    let mut protected_backups = BTreeSet::new();
     let mut created_links: Vec<PathBuf> = Vec::new();
     let mut failure: Option<CliError> = None;
-    for (_name, canonical, stage, backup, overwrite) in &prepared {
-        if *overwrite {
-            let replace = match fs::symlink_metadata(canonical) {
-                Ok(meta) if meta.is_dir() && !is_link_meta(&meta) => fs::rename(canonical, backup)
-                    .and_then(|_| match fs::rename(stage, canonical) {
-                        Ok(()) => Ok(()),
-                        Err(error) => {
-                            let _ = fs::rename(backup, canonical);
-                            Err(error)
+    for entity in &prepared {
+        if entity.overwrite {
+            match fs::symlink_metadata(&entity.canonical) {
+                Ok(meta) if meta.is_dir() && !is_link_meta(&meta) => {}
+                _ => {
+                    failure = Some(CliError {
+                        code: "CONFLICT",
+                        message: format!(
+                            "Canonical target changed: {}",
+                            entity.canonical.display()
+                        ),
+                        exit: 1,
+                    });
+                    break;
+                }
+            }
+            if let Err(error) = fs::rename(&entity.canonical, &entity.backup) {
+                failure = Some(ioerr("INSTALL_FAILED")(error));
+                break;
+            }
+            if let Err(error) = fs::rename(&entity.stage, &entity.canonical) {
+                let install_error = ioerr("INSTALL_FAILED")(error);
+                failure = Some(match fs::rename(&entity.backup, &entity.canonical) {
+                    Ok(()) => install_error,
+                    Err(restore_error) => {
+                        protected_backups.insert(entity.backup.clone());
+                        CliError {
+                            code: "PARTIAL_FAILURE",
+                            message: format!(
+                                "{}; could not restore old content from {}: {}",
+                                install_error.message,
+                                entity.backup.display(),
+                                restore_error
+                            ),
+                            exit: 1,
                         }
-                    })
-                    .map_err(ioerr("INSTALL_FAILED")),
-                _ => err(
-                    "CONFLICT",
-                    format!("Canonical target changed: {}", canonical.display()),
-                ),
-            };
-            if let Err(error) = replace {
-                failure = Some(error);
+                    }
+                });
                 break;
             }
         } else {
-            if fs::symlink_metadata(canonical).is_ok() {
+            if fs::symlink_metadata(&entity.canonical).is_ok() {
                 failure = Some(CliError {
                     code: "CONFLICT",
-                    message: format!("Canonical target already exists: {}", canonical.display()),
+                    message: format!(
+                        "Canonical target already exists: {}",
+                        entity.canonical.display()
+                    ),
                     exit: 1,
                 });
                 break;
             }
-            if let Err(error) = fs::rename(stage, canonical).map_err(ioerr("INSTALL_FAILED")) {
+            if let Err(error) =
+                fs::rename(&entity.stage, &entity.canonical).map_err(ioerr("INSTALL_FAILED"))
+            {
                 failure = Some(error);
                 break;
             }
         }
-        committed.push((canonical.clone(), backup.clone(), *overwrite));
+        committed.push(CommittedEntity {
+            canonical: entity.canonical.clone(),
+            backup: entity.backup.clone(),
+            overwrite: entity.overwrite,
+        });
     }
 
     if failure.is_none() {
@@ -2366,32 +2438,104 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
     }
 
     if let Some(error) = failure {
+        let mut rollback_failures = Vec::new();
         for link in created_links.iter().rev() {
-            let _ = remove_link(link);
-        }
-        for (canonical, backup, overwrite) in committed.iter().rev() {
-            let _ = remove_tree(canonical);
-            if *overwrite {
-                let _ = fs::rename(backup, canonical);
+            if let Err(rollback_error) = remove_link(link) {
+                rollback_failures.push(format!(
+                    "could not remove new link {}: {}",
+                    link.display(),
+                    rollback_error.message
+                ));
             }
         }
-        for (_, _, stage, backup, _) in &prepared {
-            let _ = remove_tree(stage);
-            let _ = remove_tree(backup);
+        for entity in committed.iter().rev() {
+            if let Err(rollback_error) = remove_tree(&entity.canonical) {
+                rollback_failures.push(format!(
+                    "could not remove new content {}: {}",
+                    entity.canonical.display(),
+                    rollback_error.message
+                ));
+                if entity.overwrite {
+                    protected_backups.insert(entity.backup.clone());
+                }
+                continue;
+            }
+            if entity.overwrite {
+                if let Err(restore_error) = fs::rename(&entity.backup, &entity.canonical) {
+                    protected_backups.insert(entity.backup.clone());
+                    rollback_failures.push(format!(
+                        "could not restore old content to {} from {}: {}",
+                        entity.canonical.display(),
+                        entity.backup.display(),
+                        restore_error
+                    ));
+                }
+            }
+        }
+        for entity in &prepared {
+            if let Err(cleanup_error) = remove_tree(&entity.stage) {
+                rollback_failures.push(format!(
+                    "could not remove staging path {}: {}",
+                    entity.stage.display(),
+                    cleanup_error.message
+                ));
+            }
+            if !protected_backups.contains(&entity.backup) {
+                if let Err(cleanup_error) = remove_tree(&entity.backup) {
+                    rollback_failures.push(format!(
+                        "could not remove backup path {}: {}",
+                        entity.backup.display(),
+                        cleanup_error.message
+                    ));
+                }
+            }
+        }
+        let mut message = if rollback_failures.is_empty() {
+            format!(
+                "{}; rolled back paths changed by this operation",
+                error.message
+            )
+        } else {
+            format!(
+                "{}; rollback incomplete: {}",
+                error.message,
+                rollback_failures.join("; ")
+            )
+        };
+        if !protected_backups.is_empty() {
+            message.push_str(&format!(
+                "; retained backups: {}",
+                protected_backups
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
         return Err(CliError {
             code: "PARTIAL_FAILURE",
-            message: format!(
-                "{}; rollback attempted for paths changed by this operation",
-                error.message
-            ),
+            message,
             exit: error.exit,
         });
     }
 
-    for (_, _, stage, backup, _) in &prepared {
-        let _ = remove_tree(stage);
-        let _ = remove_tree(backup);
+    let mut cleanup_failures = Vec::new();
+    for entity in &prepared {
+        if let Err(error) = remove_tree(&entity.stage) {
+            cleanup_failures.push(format!("{}: {}", entity.stage.display(), error.message));
+        }
+        if let Err(error) = remove_tree(&entity.backup) {
+            cleanup_failures.push(format!("{}: {}", entity.backup.display(), error.message));
+        }
+    }
+    if !cleanup_failures.is_empty() {
+        return err(
+            "PARTIAL_FAILURE",
+            format!(
+                "Skill installation applied, but temporary path cleanup failed: {}",
+                cleanup_failures.join("; ")
+            ),
+        );
     }
     Ok(Output::new(json!({
         "applied": true, "plan_hash": plan.hash, "skills": installed_names,
@@ -2782,6 +2926,10 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
         })
         .collect();
 
+    let lock = load_lock(env, scope)?;
+    let mut unresolved = Vec::new();
+    let mut unresolved_seen = BTreeSet::new();
+    let mut scan_failures = Vec::new();
     let mut removed_links = Vec::new();
     let mut seen_unlinks = BTreeSet::new();
     for (def, root) in selected.iter().zip(roots.iter()) {
@@ -2791,13 +2939,30 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
         if root.physical == store_id {
             continue;
         }
-        let Ok(entries) = fs::read_dir(&root.path) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
+        let entries = match fs::read_dir(&root.path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                scan_failures.push(format!("{}: {error}", root.path.display()));
                 continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    scan_failures.push(format!("{}: {error}", root.path.display()));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    scan_failures.push(format!("{}: {error}", path.display()));
+                    continue;
+                }
             };
             if !is_link_meta(&meta) {
                 continue;
@@ -2809,6 +2974,12 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
             else {
                 continue;
             };
+            let Some(entry) = lock.skills.get(&name) else {
+                continue;
+            };
+            if !lock_entry_has_agent(entry, &def.id) {
+                continue;
+            }
             let canonical = store.join(&name);
             if !points_to(&path, &canonical) {
                 continue;
@@ -2821,6 +2992,17 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
             if (remove_broken || remove_live)
                 && seen_unlinks.insert((root.physical.clone(), name.clone()))
             {
+                if remove_broken {
+                    push_unresolved(
+                        &mut unresolved,
+                        &mut unresolved_seen,
+                        "MISSING_ENTITY",
+                        "Managed link points to a missing Canonical Store entity",
+                        &name,
+                        Some(&def.id),
+                        Some(&canonical),
+                    );
+                }
                 removed_links.push(CleanRemovedLink {
                     path,
                     skill: name,
@@ -2833,7 +3015,15 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
                 });
             }
         }
-        let _ = def;
+    }
+    if !scan_failures.is_empty() {
+        return err(
+            "PARTIAL_FAILURE",
+            format!(
+                "Could not inspect Agent roots: {}",
+                scan_failures.join("; ")
+            ),
+        );
     }
 
     let mut actions = Vec::new();
@@ -2849,22 +3039,17 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
         ));
     }
 
-    let lock = load_lock(env, scope)?;
     let mut drops = Vec::new();
     let mut seen_drops = BTreeSet::new();
     for removed in &removed_links {
         let Some(entry) = lock.skills.get(&removed.skill) else {
             continue;
         };
-        for def in &all {
-            if has_program(def) {
-                continue;
-            }
-            let Some(root) = env.agent_root(def, scope) else {
+        for (def, root) in selected.iter().zip(roots.iter()) {
+            let Some(root) = root else {
                 continue;
             };
-            let physical = fs::canonicalize(&root).unwrap_or_else(|_| lexical_path(&root));
-            if physical != removed.physical_root {
+            if root.installed || root.physical != removed.physical_root {
                 continue;
             }
             for reference in &entry.agents {
@@ -2886,8 +3071,6 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
         }
     }
 
-    let mut unresolved = Vec::new();
-    let mut unresolved_seen = BTreeSet::new();
     let mut seen_repairs = BTreeSet::new();
     for (def, root) in selected.iter().zip(roots.iter()) {
         let Some(root) = root else {
@@ -3018,7 +3201,13 @@ fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
     }
     if !failures.is_empty() {
         for path in &restored_paths {
-            let _ = remove_link(path);
+            if let Err(error) = remove_link(path) {
+                failures.push(format!(
+                    "could not roll back restored link {}: {}",
+                    path.display(),
+                    error.message
+                ));
+            }
         }
         return err("PARTIAL_FAILURE", failures.join("; "));
     }

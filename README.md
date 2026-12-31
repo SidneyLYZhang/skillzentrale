@@ -178,15 +178,15 @@ skillzentrale skill clean --project --agent dsh --dry-run --json
 
 `skill clean` 只协调 Skillzentrale 自己创建的受管目录链接与锁引用，必须明确 `--global` 或 `--project`；`--agent <id>` 可把处理范围限制到一个 Agent。`-g`、`-p`、`-y` 短形式以及 `--dry-run`、`--yes`、`--plan-hash`、`--json` 与其他修改命令一致。它不删除规范实体、非受管目录、技能副本或未受管的 Agent 条目，也不执行接管或清除。
 
-清理资格只看能否找到 Agent 的可执行程序：配置、Skills Root 或项目内容中的残留都不能证明 Agent 已安装；旧版 `vercel-labs/skills --all` 留下的配置或目录也不会让 Agent 失去清理资格。具体规则：
+清理资格只看能否找到 Agent 的可执行程序：配置、Skills Root 或项目内容中的残留都不能证明 Agent 已安装；旧版 `vercel-labs/skills --all` 留下的配置或目录也不会让 Agent 失去清理资格。受管链接必须由锁记录证明：正在检查的 Agent 必须出现在对应技能的锁条目 `agents` 中；没有锁关联的用户自建链接即使指向规范实体也会保留。具体规则：
 
-- Agent 未安装（找不到程序）时，如果受管链接所在的物理根没有被任何已安装 Agent 使用，则移除该链接，并从锁中删除对应 Agent 引用。
+- Agent 未安装（找不到程序）时，如果受管链接所在的物理根没有被任何已安装 Agent 使用，则移除该链接，并从锁中删除选中 Agent 对该技能的引用；未选中的 Agent 不改其锁引用。
 - 物理根仍被已安装 Agent 使用：保留链接与锁引用，即使发起清理的 Agent 未安装。
 - Agent 已安装：当规范实体存在而锁记录的受管链接缺失时补建链接；此过程离线进行，不改锁，也不会把其他中央技能推给该 Agent。
-- 指向缺失规范实体的受管断链会被移除。如果已安装 Agent 的锁仍引用缺失实体，锁引用保留，并在 `unresolved` 中报告 `MISSING_ENTITY`；命令仍以退出码 0 完成并报告未解决项，而不是假装已经清理完成。恢复位置被非受管目标占用时也作为 `unresolved` 报告（`TARGET_CONFLICT`）。
+- 指向缺失规范实体的受管断链会被移除，无论 Agent 状态都会在 `unresolved` 中报告 `MISSING_ENTITY`；如果已安装 Agent 的锁仍引用缺失实体，额外保留其锁引用。命令仍以退出码 0 完成并报告未解决项，而不是假装已经清理完成。恢复位置被非受管目标占用时也作为 `unresolved` 报告（`TARGET_CONFLICT`）。
 - 物理根等于 Canonical Store 时不会把它当作受管链接删除。
 
-动作类结果包含 `actions`、`removed_links`、`restored_links`、`removed_lock_references` 和 `unresolved`；`--dry-run` 只显示计划与未解决项。执行前先确认 `PATH` 能找到仍在使用技能根的 Agent 程序，否则它会被按未安装处理。
+动作类结果包含 `actions`、`removed_links`、`restored_links`、`removed_lock_references` 和 `unresolved`；`--dry-run` 只显示计划与未解决项。执行前先确认 `PATH` 能找到仍在使用技能根的 Agent 程序，否则它会被按未安装处理。如果无法读取已存在的 Agent 根或条目，命令以 `PARTIAL_FAILURE` 失败，不把未知状态当作已清理。
 
 ### 改址整个 Agent 技能根目录
 

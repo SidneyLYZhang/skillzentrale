@@ -1,5 +1,7 @@
 use serde_json::Value;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -1048,8 +1050,7 @@ fn clean_agent_filter_only_removes_the_selected_agents_separate_root() {
     );
 }
 
-#[cfg(windows)]
-#[allow(clippy::permissions_set_readonly_false)]
+#[cfg_attr(windows, allow(clippy::permissions_set_readonly_false))]
 #[test]
 fn add_all_rolls_back_overwrites_links_and_new_entities_when_lock_write_fails() {
     let (home, project, bin) = fixture();
@@ -1068,9 +1069,20 @@ fn add_all_rolls_back_overwrites_links_and_new_entities_when_lock_write_fails() 
     let beta = home.path().join(".agents/skills/beta");
     let beta_link = home.path().join(".dsh/skills/beta");
     let lock_path = home.path().join(".skillzentrale/lock.json");
-    let mut permissions = fs::metadata(&lock_path).unwrap().permissions();
-    permissions.set_readonly(true);
-    fs::set_permissions(&lock_path, permissions).unwrap();
+    #[cfg(unix)]
+    let lock_parent = lock_path.parent().unwrap();
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(&lock_path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&lock_path, permissions).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        let mut permissions = fs::metadata(lock_parent).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(lock_parent, permissions).unwrap();
+    }
 
     let source = TempDir::new().unwrap();
     skill(source.path(), "alpha", "New alpha");
@@ -1091,9 +1103,18 @@ fn add_all_rolls_back_overwrites_links_and_new_entities_when_lock_write_fails() 
         ],
         bin.path(),
     );
-    let mut permissions = fs::metadata(&lock_path).unwrap().permissions();
-    permissions.set_readonly(false);
-    fs::set_permissions(&lock_path, permissions).unwrap();
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(&lock_path).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&lock_path, permissions).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        let mut permissions = fs::metadata(lock_parent).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(lock_parent, permissions).unwrap();
+    }
 
     assert_ne!(code, 0, "{failed}");
     assert_eq!(failed["error"]["code"], "PARTIAL_FAILURE");
@@ -1142,4 +1163,180 @@ fn add_all_does_not_plan_an_overwrite_for_identical_canonical_content() {
     assert!(actions
         .iter()
         .any(|a| a["kind"] == "create_entity" && a["skill"] == "beta"));
+}
+
+#[test]
+fn clean_preserves_a_link_without_lock_ownership_even_when_it_targets_the_store() {
+    let (home, project, bin) = fixture();
+    let source = TempDir::new().unwrap();
+    skill(source.path(), "demo", "Manual link target");
+    add_from_source(
+        home.path(),
+        project.path(),
+        source.path(),
+        &["demo"],
+        &["dsh"],
+        "--global",
+        bin.path(),
+    );
+    let link = home.path().join(".dsh/skills/demo");
+    fs::remove_file(home.path().join(".skillzentrale/lock.json")).unwrap();
+
+    let (code, cleaned) = run_in(
+        home.path(),
+        project.path(),
+        &["skill", "clean", "--global", "--yes", "--json"],
+        bin.path(),
+    );
+    assert_eq!(code, 0, "{cleaned}");
+    assert!(fs::symlink_metadata(&link).is_ok());
+    assert!(home.path().join(".agents/skills/demo/SKILL.md").is_file());
+    assert_eq!(cleaned["result"]["removed_links"], serde_json::json!([]));
+}
+
+#[test]
+fn clean_agent_filter_drops_only_the_selected_agents_reference_at_a_shared_root() {
+    let (home, project, bin) = fixture();
+    let shared = home.path().join("shared-skills");
+    for (id, name) in [("alpha", "Alpha"), ("beta", "Beta")] {
+        let (code, added) = run_in(
+            home.path(),
+            project.path(),
+            &[
+                "agent",
+                "add",
+                id,
+                "--name",
+                name,
+                "--global-root",
+                shared.to_str().unwrap(),
+                "--json",
+            ],
+            bin.path(),
+        );
+        assert_eq!(code, 0, "{added}");
+    }
+    let source = TempDir::new().unwrap();
+    skill(source.path(), "demo", "Shared root");
+    add_from_source(
+        home.path(),
+        project.path(),
+        source.path(),
+        &["demo"],
+        &["alpha", "beta"],
+        "--global",
+        bin.path(),
+    );
+
+    let (code, cleaned) = run_in(
+        home.path(),
+        project.path(),
+        &[
+            "skill", "clean", "--agent", "alpha", "--global", "--yes", "--json",
+        ],
+        bin.path(),
+    );
+    assert_eq!(code, 0, "{cleaned}");
+    assert!(fs::symlink_metadata(shared.join("demo")).is_err());
+    let lock: Value = serde_json::from_str(
+        &fs::read_to_string(home.path().join(".skillzentrale/lock.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        lock["skills"]["demo"]["agents"],
+        serde_json::json!(["beta"])
+    );
+}
+
+#[test]
+fn clean_reports_missing_entity_for_an_uninstalled_agents_broken_managed_link() {
+    let (home, project, bin) = fixture();
+    let source = TempDir::new().unwrap();
+    skill(source.path(), "demo", "Broken");
+    add_from_source(
+        home.path(),
+        project.path(),
+        source.path(),
+        &["demo"],
+        &["dsh"],
+        "--global",
+        bin.path(),
+    );
+    let canonical = home.path().join(".agents/skills/demo");
+    fs::remove_dir_all(&canonical).unwrap();
+
+    let (code, cleaned) = run_in(
+        home.path(),
+        project.path(),
+        &["skill", "clean", "--global", "--yes", "--json"],
+        bin.path(),
+    );
+    assert_eq!(code, 0, "{cleaned}");
+    assert!(fs::symlink_metadata(home.path().join(".dsh/skills/demo")).is_err());
+    assert!(cleaned["result"]["unresolved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["code"] == "MISSING_ENTITY"
+            && issue["skill"] == "demo"
+            && issue["agent"] == "dsh"));
+    let lock: Value = serde_json::from_str(
+        &fs::read_to_string(home.path().join(".skillzentrale/lock.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(lock["skills"]["demo"]["agents"], serde_json::json!([]));
+}
+
+#[test]
+fn add_noop_success_paths_still_validate_the_supplied_plan_hash() {
+    let (home, project, bin) = fixture();
+    let source = TempDir::new().unwrap();
+    skill(source.path(), "demo", "Existing");
+    let wrong_hash = "0".repeat(64);
+    let (code, excluded) = run_in(
+        home.path(),
+        project.path(),
+        &[
+            "skill",
+            "add",
+            source.path().to_str().unwrap(),
+            "--all",
+            "--exclude",
+            "*",
+            "--agent",
+            "dsh",
+            "--global",
+            "--yes",
+            "--plan-hash",
+            &wrong_hash,
+            "--json",
+        ],
+        bin.path(),
+    );
+    assert_ne!(code, 0);
+    assert_eq!(excluded["error"]["code"], "PLAN_MISMATCH");
+
+    skill(&home.path().join(".agents/skills"), "demo", "Existing");
+    let (code, skipped) = run_in(
+        home.path(),
+        project.path(),
+        &[
+            "skill",
+            "add",
+            source.path().to_str().unwrap(),
+            "--all",
+            "--skip-existing",
+            "--agent",
+            "dsh",
+            "--global",
+            "--yes",
+            "--plan-hash",
+            &wrong_hash,
+            "--json",
+        ],
+        bin.path(),
+    );
+    assert_ne!(code, 0);
+    assert_eq!(skipped["error"]["code"], "PLAN_MISMATCH");
+    assert!(!home.path().join(".skillzentrale").exists());
 }

@@ -40,6 +40,8 @@ skillzentrale doctor [--global|--project]
 - `sync --global|--project`: restores pinned commits and links from the lock; a non-Git lock without a commit reports the limitation.
 - `doctor`: read-only checks for broken links, unmanaged links, drift, invalid skills and corrupt locks; exits 2 when issues exist.
 
+Cleanup note: ownership is proven by the corresponding skill lock entry's `agents`, and user links without a lock association are preserved; `--agent` removes only the selected Agent's lock reference. Failure to read an existing Agent root or entry returns `PARTIAL_FAILURE`, and every managed broken link reports `MISSING_ENTITY`.
+
 ## EXAMPLES
 
 ```sh

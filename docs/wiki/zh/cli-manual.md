@@ -40,6 +40,8 @@ skillzentrale doctor [--global|--project]
 - `sync --global|--project`：按锁恢复固定提交和链接；非 Git 来源无提交时明确报错。
 - `doctor`：只读检查坏链、未管链接、漂移、无效技能及损坏锁；发现问题退出 2。
 
+清理补充：受管链接资格由对应技能的锁条目 `agents` 证明，无锁关联的用户链接保留；`--agent` 只移除选中 Agent 的锁引用。读取已存在 Agent 根或条目失败返回 `PARTIAL_FAILURE`，受管断链均报告 `MISSING_ENTITY`。
+
 ## EXAMPLES
 
 ```sh

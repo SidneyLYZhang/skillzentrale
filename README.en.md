@@ -174,17 +174,17 @@ skillzentrale skill clean --global --yes
 skillzentrale skill clean --project --agent dsh --dry-run --json
 ```
 
-`skill clean` reconciles only directory links created by Skillzentrale and their lock references. It requires `--global` or `--project`; `--agent <id>` limits the work to one Agent. The `-g`, `-p`, and `-y` short forms and `--dry-run`, `--yes`, `--plan-hash`, and `--json` work as for other mutations. It never deletes canonical entities, unmanaged directories, skill copies, or unmanaged Agent entries, and it performs no adoption or purge.
+`skill clean` reconciles only directory links created by Skillzentrale and their lock references. It requires `--global` or `--project`; `--agent <id>` limits the check, relinking, and lock-reference removal to one Agent. The `-g`, `-p`, and `-y` short forms and `--dry-run`, `--yes`, `--plan-hash`, and `--json` work as for other mutations. It never deletes canonical entities, unmanaged directories, skill copies, or unmanaged Agent entries, and it performs no adoption or purge.
 
-Cleanup eligibility depends only on whether an Agent's executable is found. Configuration, Skills Root residue, or project content is not installation evidence; leftovers from the legacy `vercel-labs/skills --all` do not make an Agent installed for cleanup. The rules are:
+Cleanup eligibility depends only on whether an Agent's executable is found. Configuration, Skills Root residue, or project content is not installation evidence; leftovers from the legacy `vercel-labs/skills --all` do not make an Agent installed for cleanup. Lock ownership proves that a link is managed: the Agent being checked must appear in the skill lock entry's `agents`. A user-created link without a lock association is preserved even when it targets a canonical entity. The rules are:
 
-- For an uninstalled Agent (no executable found), if the managed link's physical root is not used by any installed Agent, remove the link and delete that Agent's reference from the lock.
+- For an uninstalled Agent (no executable found), if the managed link's physical root is not used by any installed Agent, remove the link and delete the selected Agent's reference to that skill from the lock; unselected Agents keep their lock references unchanged.
 - If the physical root is still used by an installed Agent: keep the link and lock references, even when the Agent being cleaned is uninstalled.
 - For an installed Agent, restore a missing managed link recorded in the lock when the canonical entity exists. This is offline, does not mutate the lock, and does not push other central skills to that Agent.
-- Managed broken links that point to a missing canonical entity are removed. If an installed Agent's lock still references the missing entity, keep the lock reference and report `MISSING_ENTITY` under `unresolved`; the command still exits 0 and reports the unresolved item instead of pretending cleanup is complete. A restore location blocked by an unmanaged target is also reported under `unresolved` (`TARGET_CONFLICT`).
+- Managed broken links that point to a missing canonical entity are removed, and `MISSING_ENTITY` is reported under `unresolved` regardless of the Agent's install state. If an installed Agent's lock still references the missing entity, its lock reference is additionally retained; the command still exits 0 and reports the unresolved item instead of pretending cleanup is complete. A restore location blocked by an unmanaged target is also reported under `unresolved` (`TARGET_CONFLICT`).
 - When a physical root equals the Canonical Store, it is never treated as a link to remove.
 
-Result fields for applied actions include `actions`, `removed_links`, `restored_links`, `removed_lock_references`, and `unresolved`; `--dry-run` shows only the plan and unresolved items. Before running it, make sure `PATH` can find Agent programs still using a root; otherwise those Agents are treated as uninstalled.
+Result fields for applied actions include `actions`, `removed_links`, `restored_links`, `removed_lock_references`, and `unresolved`; `--dry-run` shows only the plan and unresolved items. Before running it, make sure `PATH` can find Agent programs still using a root; otherwise those Agents are treated as uninstalled. If an existing Agent root or entry cannot be read, the command fails with `PARTIAL_FAILURE` instead of treating an unknown state as cleaned.
 
 ### Redirect an agent skills root
 
