@@ -112,6 +112,8 @@ skillzentrale skill add owner/repo --list --json --exclude 'draft-*'
 
 `--list` accepts only the source, `--subdir`, `--ref`, `--exclude`, and `--json` (also short form `-l`). It does not need or accept agents, scope, skill selection, confirmation flags, or `--skip-existing`. It returns an `available` array of `{name, description, path}`; human output is a `NAME`, `PATH`, `DESCRIPTION` table. Unlike upstream, `--list --json` is supported here. A source with no discoverable skills returns `SKILL_NOT_FOUND`.
 
+The skill identifier is always the source skill directory's basename. The `SKILL.md` frontmatter `name` must be present and nonempty, but it is content and display metadata only: it may differ from the directory name or use Chinese, and it is not used for `--skill`/`--exclude` matching, safe-name validation, the installed directory name, or the lock key. The directory name itself must still use ASCII letters, digits, `-`, and `_`.
+
 ```sh
 skillzentrale skill add ./path/to/skill --skill example --agent dsh --global --dry-run
 skillzentrale skill add ./path/to/skill --skill example --agent dsh --global --yes

@@ -1340,3 +1340,83 @@ fn add_noop_success_paths_still_validate_the_supplied_plan_hash() {
     assert_eq!(skipped["error"]["code"], "PLAN_MISMATCH");
     assert!(!home.path().join(".skillzentrale").exists());
 }
+
+#[test]
+fn add_uses_the_source_directory_name_when_frontmatter_has_a_display_name() {
+    let (home, project, bin) = fixture();
+    let source = TempDir::new().unwrap();
+    let source_skill = source.path().join("qu-ai-wei");
+    fs::create_dir_all(&source_skill).unwrap();
+    fs::write(
+        source_skill.join("SKILL.md"),
+        "---\nname: 去AI味\ndescription: Remove AI flavor from prose\n---\n\nBody\n",
+    )
+    .unwrap();
+
+    let (code, listed) = run_in(
+        home.path(),
+        project.path(),
+        &[
+            "skill",
+            "add",
+            source.path().to_str().unwrap(),
+            "--list",
+            "--json",
+        ],
+        bin.path(),
+    );
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(
+        listed["result"]["available"][0]["name"],
+        serde_json::json!("qu-ai-wei")
+    );
+
+    let (code, added) = run_in(
+        home.path(),
+        project.path(),
+        &[
+            "skill",
+            "add",
+            source.path().to_str().unwrap(),
+            "--skill",
+            "qu-ai-wei",
+            "--agent",
+            "dsh",
+            "--global",
+            "--yes",
+            "--json",
+        ],
+        bin.path(),
+    );
+    assert_eq!(code, 0, "{added}");
+    assert!(home
+        .path()
+        .join(".agents/skills/qu-ai-wei/SKILL.md")
+        .is_file());
+    assert_eq!(added["result"]["skills"], serde_json::json!(["qu-ai-wei"]));
+    assert!(!home.path().join(".agents/skills/去AI味").exists());
+    assert!(
+        fs::read_to_string(home.path().join(".agents/skills/qu-ai-wei/SKILL.md"))
+            .unwrap()
+            .contains("name: 去AI味")
+    );
+
+    let (code, installed) = run_in(
+        home.path(),
+        project.path(),
+        &["skill", "list", "--global", "--json"],
+        bin.path(),
+    );
+    assert_eq!(code, 0, "{installed}");
+    assert!(installed["result"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|skill| skill["name"] == "qu-ai-wei" && skill["valid"] == true));
+    let lock: Value = serde_json::from_str(
+        &fs::read_to_string(home.path().join(".skillzentrale/lock.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(lock["skills"].get("qu-ai-wei").is_some());
+    assert!(lock["skills"].get("去AI味").is_none());
+}

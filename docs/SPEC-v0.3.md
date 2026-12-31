@@ -25,6 +25,7 @@
 - 选择与读取：
   - `-s/--skill` 与 `--all` 互斥；安装至少需要明确选择或 `--all`。`-a/--agent` 仍必填，scope 仍须明确；`-y/--yes` 是既有确认的短形式。
   - `-g/--global`、`-p/--project` 与现有 scope 相同；多值参数支持重复与一次多值。
+  - 技能标识与安装目录名取来源目录的 basename；`SKILL.md` frontmatter 的 `name` 必须存在且非空，但只作为内容元数据，可不同于目录名或包含非 ASCII 字符，不参与 `--skill`/`--exclude` 匹配、安全命名校验或锁键。来源目录 basename 仍须通过 `safe_name`，重名按 basename 判定。
   - `--list` 只接受来源、`--subdir`、`--ref`、`--exclude` 与 `--json`；不写实体、链接或锁。支持 `--json`。结果包含名称、描述、相对路径。
   - `--exclude` 支持精确名称及 `*`、`?` 通配符，可重复或以逗号分隔；匹配按技能名；无匹配的排除项忽略。显式选择的名称被排除时返回选择冲突；全部排除时列表为空或安装无操作成功。
   - `--skip-existing` 可搭配 `--all` 或 `--skill`，不能搭配 `--list`。Canonical 路径或任一目标 Agent 根已有同名路径时跳过整个技能，不覆盖、不补链、不改锁；报告跳过项。

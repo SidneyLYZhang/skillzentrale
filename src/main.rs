@@ -912,11 +912,14 @@ fn read_skill_meta(dir: &Path) -> Result<(String, String)> {
             }
         }
     }
-    let name = name.ok_or_else(|| CliError {
+    let frontmatter_name = name.ok_or_else(|| CliError {
         code: "INVALID_SKILL",
         message: format!("Missing name in {}", path.display()),
         exit: 1,
     })?;
+    if frontmatter_name.trim().is_empty() {
+        return err("INVALID_SKILL", "Skill name in SKILL.md must not be empty");
+    }
     let description = description.ok_or_else(|| CliError {
         code: "INVALID_SKILL",
         message: format!("Missing description in {}", path.display()),
@@ -925,15 +928,16 @@ fn read_skill_meta(dir: &Path) -> Result<(String, String)> {
     if description.trim().is_empty() {
         return err("INVALID_SKILL", "Skill description must not be empty");
     }
-    safe_name(&name)?;
-    let dir_name = dir.file_name().and_then(|x| x.to_str()).unwrap_or("");
-    if dir_name != name {
-        return err(
-            "INVALID_SKILL",
-            format!("Skill name '{name}' does not match directory '{dir_name}'"),
-        );
-    }
-    Ok((name, description))
+    let dir_name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| CliError {
+            code: "INVALID_SKILL",
+            message: format!("Skill directory has no valid name: {}", dir.display()),
+            exit: 1,
+        })?;
+    safe_name(dir_name)?;
+    Ok((dir_name.to_string(), description))
 }
 fn safe_name(name: &str) -> Result<()> {
     if name.is_empty()

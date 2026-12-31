@@ -33,6 +33,7 @@ skillzentrale doctor [--global|--project]
 - `skill show <skill>`：显示各 Scope/Agent 的规范实体或链接位置。
 - `skill add <source> [--skill NAME...|--all] --agent ID... [--skip-existing] [--exclude PATTERN...] [--subdir PATH] [--ref REF] [--global|--project] [--dry-run|--yes|--plan-hash SHA256]`：从本地目录或 Git 来源安装技能并建立链接。`-s/--skill` 与 `-a/--agent` 可重复或一次给出多个值；`--all` 选择来源中所有可发现技能，与 `--skill` 互斥。Agent、scope 仍必填，确认规则不变。没有 `--skip-existing` 时，`--all` 覆盖 Canonical Store 中同名普通目录（包括本地修改；哈希相同不重写），失败时事务性回滚，成功后不保留旧内容备份；普通 `--skill` 内容不同仍冲突。符号链接/Junction 实体、非目录规范路径与非受管 Agent 目标仍被拒绝。`--skip-existing` 可搭配 `--all` 或 `--skill`；当同名项存在于 Canonical Store 或任一目标 Agent 根（含断链、无效或未受管项）时跳过整个技能，不覆盖、不补链、不改锁。大小、文件数、链接和路径受检查。
 - `skill add <source> --list [--subdir PATH] [--ref REF] [--exclude PATTERN...] [--json]`：只读列出来源中的可用技能，不写实体、链接或锁。只接受来源、`--subdir`、`--ref`、`--exclude` 与 `--json`（短形式 `-l`），不接受 Agent、scope、技能选择、确认参数或 `--skip-existing`。返回 `available` 数组，元素含 `name`、`description`、`path`；人类输出为 `NAME`/`PATH`/`DESCRIPTION` 表。`--exclude` 接受精确名称和 `*`、`?` 通配符，可重复、空格分隔或逗号分隔；未匹配项忽略；显式 `--skill` 被排除时返回 `SELECTION_CONFLICT`，全部排除时列表为空并成功；来源无可发现技能返回 `SKILL_NOT_FOUND`。`--list` 与 `--all` 遇到任一无效 `SKILL.md` 或重名技能时整个预检失败。
+- 命名规则：技能安装标识取来源目录 basename；frontmatter `name` 只需存在且非空，可不同于目录名或使用中文，不用于 `--skill`/`--exclude` 匹配、安全命名校验、安装目录名或锁键。来源目录名本身仍受 ASCII 字母、数字、`-`、`_` 限制；重名按目录 basename 判定。
 - `skill adopt <skill> --from-agent ID`：移动/校验已有实体到共享库、同哈希补链、异内容冲突。
 - `skill update [skill] --global|--project`：刷新锁中 Git 来源；本地修改与无变化项受保护，计划列出所有读者。
 - `skill remove <skill> --agent ID`：移除受管链接；`--purge` 仅 CLI 用户可删除实体，仍被引用时拒绝。

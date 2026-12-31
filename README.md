@@ -112,6 +112,8 @@ skillzentrale skill add owner/repo --list --json --exclude 'draft-*'
 
 `--list` 只接受来源、`--subdir`、`--ref`、`--exclude` 与 `--json`（另有短形式 `-l`）；不需要也不接受 Agent、scope、技能选择、确认参数或 `--skip-existing`。它返回 `available` 数组，元素为 `{name, description, path}`；人类输出是 `NAME`、`PATH`、`DESCRIPTION` 表。与上游不同，这里的 `--list --json` 可用。来源没有可发现技能时返回 `SKILL_NOT_FOUND`。
 
+技能标识始终取来源技能目录的 basename。`SKILL.md` frontmatter 中的 `name` 必须存在且非空，但只作为技能内容与展示元数据，可以不同于目录名或使用中文，不参与 `--skill`/`--exclude` 匹配、安全命名校验、安装目录名或锁键。目录名本身仍必须满足 ASCII 字母、数字、`-`、`_` 的命名规则。
+
 ```sh
 skillzentrale skill add ./path/to/skill --skill example --agent dsh --global --dry-run
 skillzentrale skill add ./path/to/skill --skill example --agent dsh --global --yes
