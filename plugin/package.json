@@ -1,6 +1,6 @@
 {
   "name": "local.skillzentrale.dsh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Manage local skills and guide new skill creation from DeepSeek Harness.",
   "type": "module",

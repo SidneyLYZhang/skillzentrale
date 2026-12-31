@@ -47,7 +47,7 @@ enum Commands {
 #[derive(Subcommand, Debug)]
 enum AgentCommand {
     Scan(ScanArgs),
-    List(ScanArgs),
+    List(ListArgs),
     Show(ShowAgentArgs),
     Redirect(RedirectArgs),
     Add(AgentAddArgs),
@@ -82,13 +82,14 @@ enum SkillCommand {
     Adopt(AdoptArgs),
     Remove(RemoveArgs),
     Update(UpdateArgs),
+    Clean(CleanArgs),
 }
 
 #[derive(Args, Debug, Clone, Default)]
 struct ScopeArgs {
-    #[arg(long, help = "User scope")]
+    #[arg(short = 'g', long, help = "User scope")]
     global: bool,
-    #[arg(long, help = "Project scope")]
+    #[arg(short = 'p', long, help = "Project scope")]
     project: bool,
 }
 impl ScopeArgs {
@@ -123,7 +124,11 @@ impl ScopeArgs {
 struct ConfirmArgs {
     #[arg(long, help = "Show the plan without changing files")]
     dry_run: bool,
-    #[arg(long, help = "Approve and apply the plan without prompting")]
+    #[arg(
+        short = 'y',
+        long,
+        help = "Approve and apply the plan without prompting"
+    )]
     yes: bool,
     #[arg(
         long,
@@ -135,6 +140,16 @@ struct ConfirmArgs {
 
 #[derive(Args, Debug, Clone)]
 struct ScanArgs {
+    #[command(flatten)]
+    scope: ScopeArgs,
+    #[arg(
+        long,
+        help = "Include every detected discovery state, not only installed Agents"
+    )]
+    all: bool,
+}
+#[derive(Args, Debug, Clone)]
+struct ListArgs {
     #[command(flatten)]
     scope: ScopeArgs,
 }
@@ -175,11 +190,44 @@ struct SkillShowArgs {
 
 #[derive(Args, Debug)]
 struct AddArgs {
+    #[arg(help = "Local directory or Git URL")]
     source: String,
-    #[arg(long = "skill", required = true)]
+    #[arg(
+        short = 's',
+        long = "skill",
+        num_args = 1..,
+        action = clap::ArgAction::Append,
+        help = "Select skill names; repeat or provide multiple values"
+    )]
     skills: Vec<String>,
-    #[arg(long = "agent", required = true)]
+    #[arg(
+        short = 'a',
+        long = "agent",
+        num_args = 1..,
+        action = clap::ArgAction::Append,
+        help = "Target Agent IDs; repeat or provide multiple values"
+    )]
     agents: Vec<String>,
+    #[arg(long, help = "Install every skill discovered in the source")]
+    all: bool,
+    #[arg(
+        long = "skip-existing",
+        help = "Skip a skill when its name exists in the store or any target Agent root"
+    )]
+    skip_existing: bool,
+    #[arg(
+        long = "exclude",
+        num_args = 1..,
+        action = clap::ArgAction::Append,
+        help = "Exclude skill names or * and ? patterns; repeat or separate values with commas"
+    )]
+    excludes: Vec<String>,
+    #[arg(
+        short = 'l',
+        long,
+        help = "List available skills from the source without installing"
+    )]
+    list: bool,
     #[arg(long, help = "Subdirectory containing skills within the source")]
     subdir: Option<PathBuf>,
     #[arg(long = "ref", help = "Git branch or tag to clone")]
@@ -220,6 +268,16 @@ struct RemoveArgs {
 #[derive(Args, Debug)]
 struct UpdateArgs {
     skills: Vec<String>,
+    #[command(flatten)]
+    scope: ScopeArgs,
+    #[command(flatten)]
+    confirm: ConfirmArgs,
+}
+
+#[derive(Args, Debug)]
+struct CleanArgs {
+    #[arg(long = "agent", help = "Limit cleanup to one Agent")]
+    agent: Option<String>,
     #[command(flatten)]
     scope: ScopeArgs,
     #[command(flatten)]
@@ -562,6 +620,12 @@ fn skill_count(root: &Path) -> usize {
         .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
         .unwrap_or(0)
 }
+fn project_root_has_content(env: &Env, def: &AgentDef) -> bool {
+    env.agent_root(def, Scope::Project)
+        .and_then(|root| fs::read_dir(root).ok())
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false)
+}
 fn agent_value(env: &Env, def: &AgentDef, scope: Scope) -> Value {
     let cmd = def.commands.iter().find_map(|c| which(c).map(|p| (c, p)));
     let config_exists = def.configs.iter().any(|c| env.home.join(c).exists());
@@ -637,11 +701,20 @@ fn cmd_agents(env: &Env, sub: AgentCommand) -> Result<Output> {
             let mut seen = BTreeSet::new();
             for def in all_agents() {
                 for s in readable_scope(scope) {
+                    if s == Scope::Project && !project_root_has_content(env, &def) {
+                        continue;
+                    }
                     let v = agent_value(env, &def, s);
-                    if !matches!(
-                        v["detection_status"].as_str(),
-                        Some("installed" | "configuration_only" | "command_only")
-                    ) {
+                    let status = v["detection_status"].as_str();
+                    if !a.all && status != Some("installed") {
+                        continue;
+                    }
+                    if a.all
+                        && !matches!(
+                            status,
+                            Some("installed" | "configuration_only" | "command_only")
+                        )
+                    {
                         continue;
                     }
                     let key = format!("{}|{}|{}", def.id, s.as_str(), v["skills_root"]["path"]);
@@ -655,8 +728,14 @@ fn cmd_agents(env: &Env, sub: AgentCommand) -> Result<Output> {
         AgentCommand::Show(a) => {
             let def = find_agent(&a.agent)?;
             let scopes = readable_scope(a.scope.optional()?);
-            let rows: Vec<Value> = scopes.iter().map(|s| agent_value(env, &def, *s)).collect();
-            Ok(Output::new(json!({"agent": def.id, "scopes": rows})))
+            let rows: Vec<Value> = scopes
+                .iter()
+                .filter(|s| **s != Scope::Project || project_root_has_content(env, &def))
+                .map(|s| agent_value(env, &def, *s))
+                .collect();
+            Ok(Output::new(
+                json!({"agent": def.id, "display_name": def.display, "scopes": rows}),
+            ))
         }
         AgentCommand::Redirect(a) => redirect(env, a),
         AgentCommand::Add(a) => agent_add(a),
@@ -799,6 +878,7 @@ fn cmd_skills(env: &Env, sub: SkillCommand) -> Result<Output> {
         SkillCommand::Adopt(a) => adopt_skill(env, a),
         SkillCommand::Remove(a) => remove_skills(env, a),
         SkillCommand::Update(a) => update_skills(env, a),
+        SkillCommand::Clean(a) => clean_skills(env, a),
     }
 }
 
@@ -1198,13 +1278,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<String> {
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
-fn discover(
-    root: &Path,
-    wanted: &[String],
-    subdir: Option<&Path>,
-    commit: Option<&str>,
-    original_source: &str,
-) -> Result<BTreeMap<String, FoundSkill>> {
+fn skill_candidates(root: &Path, subdir: Option<&Path>) -> Result<Vec<PathBuf>> {
     let base = if let Some(s) = subdir {
         validate_subdir(s)?;
         let p = root.join(s);
@@ -1243,6 +1317,16 @@ fn discover(
         }
     }
     walk(&base, 0, &mut candidates);
+    Ok(candidates)
+}
+fn discover(
+    root: &Path,
+    wanted: &[String],
+    subdir: Option<&Path>,
+    commit: Option<&str>,
+    original_source: &str,
+) -> Result<BTreeMap<String, FoundSkill>> {
+    let candidates = skill_candidates(root, subdir)?;
     let mut found = BTreeMap::new();
     for dir in candidates {
         let (name, _) = read_skill_meta(&dir)?;
@@ -1277,6 +1361,40 @@ fn discover(
                 format!("Requested skill '{w}' was not found in the source"),
             );
         }
+    }
+    Ok(found)
+}
+fn discover_all(
+    root: &Path,
+    subdir: Option<&Path>,
+    commit: Option<&str>,
+    original_source: &str,
+) -> Result<BTreeMap<String, FoundSkill>> {
+    let candidates = skill_candidates(root, subdir)?;
+    let mut found = BTreeMap::new();
+    for dir in candidates {
+        let (name, _) = read_skill_meta(&dir)?;
+        if found.contains_key(&name) {
+            return err(
+                "AMBIGUOUS_SKILL",
+                format!("Multiple skills named '{name}' in source"),
+            );
+        }
+        let rel = dir
+            .strip_prefix(root)
+            .ok()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        found.insert(
+            name.clone(),
+            FoundSkill {
+                dir,
+                relative_dir: rel,
+                commit: commit.map(str::to_string),
+                source: original_source.to_string(),
+                sha256: String::new(),
+            },
+        );
     }
     Ok(found)
 }
@@ -1361,6 +1479,10 @@ struct Action {
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<String>,
     status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_sha256: Option<String>,
 }
 fn action(
     kind: &str,
@@ -1377,6 +1499,8 @@ fn action(
         path: path.map(|p| p.display().to_string()),
         target: target.map(|p| p.display().to_string()),
         status: status.into(),
+        old_sha256: None,
+        new_sha256: None,
     }
 }
 #[derive(Debug, Serialize, Clone)]
@@ -1385,16 +1509,26 @@ struct Plan {
     requires_confirmation: bool,
     scope: Scope,
     actions: Vec<Action>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<Action>,
 }
 fn make_plan(scope: Scope, actions: Vec<Action>) -> Plan {
+    make_plan_parts(scope, actions, Vec::new())
+}
+fn make_plan_parts(scope: Scope, actions: Vec<Action>, skipped: Vec<Action>) -> Plan {
     let mut h = Sha256::new();
     h.update(b"skillzentrale-plan-v1\0");
     h.update(serde_json::to_vec(&actions).unwrap());
+    if !skipped.is_empty() {
+        h.update(b"\0skipped\0");
+        h.update(serde_json::to_vec(&skipped).unwrap());
+    }
     Plan {
         hash: hex(&h.finalize()),
         requires_confirmation: !actions.is_empty(),
         scope,
         actions,
+        skipped,
     }
 }
 struct Output {
@@ -1413,6 +1547,13 @@ impl Output {
     fn planned(plan: Plan) -> Self {
         Self {
             result: Value::Null,
+            plan: Some(plan),
+            exit: 0,
+        }
+    }
+    fn planned_with(plan: Plan, result: Value) -> Self {
+        Self {
+            result,
             plan: Some(plan),
             exit: 0,
         }
@@ -1554,6 +1695,7 @@ fn points_to(link: &Path, target: &Path) -> bool {
     let Ok(declared) = fs::read_link(link) else {
         return false;
     };
+    let declared = normalize_declared_target(&declared);
     let joined = if declared.is_absolute() {
         declared
     } else {
@@ -1561,23 +1703,60 @@ fn points_to(link: &Path, target: &Path) -> bool {
     };
     let left = lexical_path(&joined);
     let right = lexical_path(target);
-    let clean = |p: &Path| {
-        p.to_string_lossy()
-            .replace('/', "\\")
-            .trim_start_matches(r"\\?\")
-            .trim_start_matches(r"\??\")
-            .to_string()
-    };
     if cfg!(windows) {
-        let (l, r) = (clean(&left), clean(&right));
-        l.eq_ignore_ascii_case(&r)
-            || l.to_ascii_lowercase().ends_with(&format!(
-                "\\{}",
-                r.to_ascii_lowercase().trim_start_matches("\\\\?\\")
-            ))
+        let comparable = |p: &Path| {
+            p.to_string_lossy()
+                .replace('/', "\\")
+                .trim_start_matches(r"\\?\")
+                .trim_start_matches(r"\??\")
+                .to_ascii_lowercase()
+        };
+        let (l, r) = (comparable(&left), comparable(&right));
+        if l == r || l.ends_with(&format!("\\{r}")) {
+            return true;
+        }
+        if let (Some(l), Some(r)) = (
+            canonical_parent_candidate(&left),
+            canonical_parent_candidate(&right),
+        ) {
+            return comparable(&l) == comparable(&r);
+        }
+        false
     } else {
         left == right
     }
+}
+fn normalize_declared_target(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        let stripped = if let Some(rest) = text.strip_prefix(r"\\?\Global\") {
+            rest.to_string()
+        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if let Some(unc) = rest.strip_prefix("UNC\\") {
+                format!(r"\\{unc}")
+            } else {
+                rest.to_string()
+            }
+        } else if let Some(rest) = text.strip_prefix(r"\??\") {
+            rest.to_string()
+        } else {
+            text.to_string()
+        };
+        PathBuf::from(stripped)
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+fn canonical_parent_candidate(path: &Path) -> Option<PathBuf> {
+    let normalized = normalize_declared_target(path);
+    let parent = normalized.parent()?;
+    let name = normalized.file_name()?;
+    fs::canonicalize(parent)
+        .ok()
+        .map(|parent| parent.join(name))
 }
 fn lexical_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -1739,51 +1918,235 @@ fn show_skill(env: &Env, a: SkillShowArgs) -> Result<Output> {
     Ok(Output::new(json!({"skill": a.skill, "locations": matches})))
 }
 
+fn parse_exclude_patterns(raw: &[String]) -> Result<Vec<String>> {
+    let mut patterns = Vec::new();
+    for value in raw {
+        for part in value.split(',') {
+            let pattern = part.trim();
+            if pattern.is_empty()
+                || pattern.len() > 80
+                || !pattern
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '*' | '?'))
+            {
+                return err(
+                    "INVALID_EXCLUDE_PATTERN",
+                    format!(
+                        "Invalid exclude pattern '{pattern}': use skill-name characters plus '*' and '?'"
+                    ),
+                );
+            }
+            if !patterns.iter().any(|existing| existing == pattern) {
+                patterns.push(pattern.to_string());
+            }
+        }
+    }
+    Ok(patterns)
+}
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    let pattern = pattern.as_bytes();
+    let name = name.as_bytes();
+    let mut matches = vec![vec![false; name.len() + 1]; pattern.len() + 1];
+    matches[0][0] = true;
+    for i in 1..=pattern.len() {
+        if pattern[i - 1] == b'*' {
+            matches[i][0] = matches[i - 1][0];
+        }
+        for j in 1..=name.len() {
+            matches[i][j] = match pattern[i - 1] {
+                b'*' => matches[i - 1][j] || matches[i][j - 1],
+                b'?' => matches[i - 1][j - 1],
+                literal => literal == name[j - 1] && matches[i - 1][j - 1],
+            };
+        }
+    }
+    matches[pattern.len()][name.len()]
+}
+fn excluded_by(name: &str, patterns: &[String]) -> bool {
+    patterns.iter().any(|pattern| glob_matches(pattern, name))
+}
+
 fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
+    let excludes = parse_exclude_patterns(&a.excludes)?;
+    if a.list {
+        if !a.skills.is_empty()
+            || a.all
+            || !a.agents.is_empty()
+            || a.skip_existing
+            || a.scope.global
+            || a.scope.project
+            || a.confirm.dry_run
+            || a.confirm.yes
+            || a.confirm.plan_hash.is_some()
+        {
+            return err(
+                "LIST_ARGUMENT_CONFLICT",
+                "--list only accepts source, --subdir, --ref, --exclude and --json",
+            );
+        }
+        let acquired = acquire(&a.source, a.git_ref.as_deref(), None)?;
+        let discovered = discover_all(
+            &acquired.repo,
+            a.subdir.as_deref(),
+            acquired.commit.as_deref(),
+            &acquired.original_source,
+        )?;
+        if discovered.is_empty() {
+            return err("SKILL_NOT_FOUND", "No skills were found in the source");
+        }
+        let available: Vec<Value> = discovered
+            .iter()
+            .filter(|(name, _)| !excluded_by(name, &excludes))
+            .map(|(name, skill)| {
+                let description = read_skill_meta(&skill.dir)?.1;
+                Ok(json!({
+                    "name": name,
+                    "description": description,
+                    "path": skill.relative_dir.replace('\\', "/"),
+                }))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(Output::new(json!({"available": available})));
+    }
+
     let scope = a.scope.one()?;
+    if a.all && !a.skills.is_empty() {
+        return err(
+            "SELECTION_CONFLICT",
+            "--all and --skill cannot be used together",
+        );
+    }
+    if !a.all && a.skills.is_empty() {
+        return err("SKILL_REQUIRED", "Select skills with --skill or --all");
+    }
+    if a.agents.is_empty() {
+        return err(
+            "AGENT_REQUIRED",
+            "Specify at least one target Agent with --agent",
+        );
+    }
     let mut agents = Vec::new();
     for id in &a.agents {
-        find_agent(id)?;
-        agents.push(id.clone());
+        agents.push(find_agent(id)?.id);
     }
     agents.sort();
     agents.dedup();
     let mut wanted = a.skills.clone();
     wanted.sort();
     wanted.dedup();
-    for n in &wanted {
-        safe_name(n)?;
+    if !a.all {
+        for name in &wanted {
+            safe_name(name)?;
+            if excluded_by(name, &excludes) {
+                return err(
+                    "SELECTION_CONFLICT",
+                    format!("Skill '{name}' is both selected and excluded"),
+                );
+            }
+        }
     }
     let acquired = acquire(&a.source, a.git_ref.as_deref(), None)?;
-    let mut found = discover(
-        &acquired.repo,
-        &wanted,
-        a.subdir.as_deref(),
-        acquired.commit.as_deref(),
-        &acquired.original_source,
-    )?;
-    for s in found.values_mut() {
-        s.sha256 = hash_dir(&s.dir)?;
+    let commit = acquired.commit.as_deref();
+    let mut found = if a.all {
+        let mut discovered = discover_all(
+            &acquired.repo,
+            a.subdir.as_deref(),
+            commit,
+            &acquired.original_source,
+        )?;
+        if discovered.is_empty() {
+            return err("SKILL_NOT_FOUND", "No skills were found in the source");
+        }
+        discovered.retain(|name, _| !excluded_by(name, &excludes));
+        discovered
+    } else {
+        discover(
+            &acquired.repo,
+            &wanted,
+            a.subdir.as_deref(),
+            commit,
+            &acquired.original_source,
+        )?
+    };
+    for skill in found.values_mut() {
+        skill.sha256 = hash_dir(&skill.dir)?;
     }
     let store = env.store(scope);
+    if found.is_empty() {
+        let plan = make_plan(scope, Vec::new());
+        if a.confirm.dry_run {
+            return Ok(Output::planned_with(
+                plan,
+                json!({"applied": false, "skills": [], "skipped": []}),
+            ));
+        }
+        return Ok(Output::new(json!({
+            "applied": true, "plan_hash": plan.hash, "skills": [], "agents": agents,
+            "scope": scope, "actions": [], "skipped": [],
+        })));
+    }
+
+    let mut agent_roots = Vec::new();
+    for id in &agents {
+        let def = find_agent(id)?;
+        let root = required_agent_root(env, &def, scope)?;
+        let identity = fs::canonicalize(&root).unwrap_or_else(|_| lexical_path(&root));
+        agent_roots.push((id.clone(), root, identity));
+    }
+    let store_identity = fs::canonicalize(&store).unwrap_or_else(|_| lexical_path(&store));
+    let mut skipped_actions = Vec::new();
+    let mut skipped_names = Vec::new();
+    if a.skip_existing {
+        let all_names: Vec<String> = found.keys().cloned().collect();
+        for name in all_names {
+            let exists = fs::symlink_metadata(store.join(&name)).is_ok()
+                || agent_roots
+                    .iter()
+                    .any(|(_, root, _)| fs::symlink_metadata(root.join(&name)).is_ok());
+            if exists {
+                skipped_actions.push(action(
+                    "skip_existing",
+                    &name,
+                    None,
+                    None,
+                    None,
+                    "skip_existing",
+                ));
+                skipped_names.push(name.clone());
+                found.remove(&name);
+            }
+        }
+    }
+    let installed_names: Vec<String> = found.keys().cloned().collect();
+    if installed_names.is_empty() {
+        let plan = make_plan_parts(scope, Vec::new(), skipped_actions);
+        if a.confirm.dry_run {
+            return Ok(Output::planned_with(
+                plan,
+                json!({"applied": false, "skills": [], "skipped": skipped_names}),
+            ));
+        }
+        return Ok(Output::new(json!({
+            "applied": true, "plan_hash": plan.hash, "skills": [], "agents": agents,
+            "scope": scope, "actions": [], "skipped": skipped_names,
+        })));
+    }
+
     let mut actions = Vec::new();
-    for name in &wanted {
+    for name in &installed_names {
         let found_skill = &found[name];
         let canonical = store.join(name);
-        let create = match fs::symlink_metadata(&canonical) {
-            Err(_) => {
-                actions.push(action(
-                    "create_entity",
-                    name,
-                    None,
-                    Some(&canonical),
-                    Some(&found_skill.dir),
-                    "create",
-                ));
-                true
-            }
-            Ok(m) => {
-                if is_link_meta(&m) || !m.is_dir() {
+        match fs::symlink_metadata(&canonical) {
+            Err(_) => actions.push(action(
+                "create_entity",
+                name,
+                None,
+                Some(&canonical),
+                Some(&found_skill.dir),
+                "create",
+            )),
+            Ok(meta) => {
+                if is_link_meta(&meta) || !meta.is_dir() {
                     return err(
                         "CONFLICT",
                         format!(
@@ -1794,27 +2157,39 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
                 }
                 let existing = hash_dir(&canonical)?;
                 if existing != found_skill.sha256 {
-                    return err(
-                        "CONFLICT",
-                        format!("Skill '{}' already exists with different content", name),
+                    if !a.all {
+                        return err(
+                            "CONFLICT",
+                            format!("Skill '{}' already exists with different content", name),
+                        );
+                    }
+                    let mut replace = action(
+                        "overwrite_entity",
+                        name,
+                        None,
+                        Some(&canonical),
+                        Some(&found_skill.dir),
+                        "replace",
                     );
+                    replace.old_sha256 = Some(existing);
+                    replace.new_sha256 = Some(found_skill.sha256.clone());
+                    actions.push(replace);
                 }
-                false
             }
-        };
-        let _ = create;
-        for id in &agents {
-            let def = find_agent(id)?;
-            let agent_root = required_agent_root(env, &def, scope)?;
-            if fs::canonicalize(&agent_root).ok() == fs::canonicalize(&store).ok()
-                && agent_root.exists()
-            {
+        }
+    }
+
+    let mut planned_links = BTreeSet::new();
+    for name in &installed_names {
+        let canonical = store.join(name);
+        for (id, root, identity) in &agent_roots {
+            if identity == &store_identity {
                 continue;
             }
-            if agent_root == store {
+            if !planned_links.insert((identity.clone(), name.clone())) {
                 continue;
             }
-            let link = agent_root.join(name);
+            let link = root.join(name);
             match fs::symlink_metadata(&link) {
                 Err(_) => actions.push(action(
                     "link",
@@ -1824,7 +2199,7 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
                     Some(&canonical),
                     "create",
                 )),
-                Ok(m) if is_link_meta(&m) && points_to(&link, &canonical) => {}
+                Ok(meta) if is_link_meta(&meta) && points_to(&link, &canonical) => {}
                 Ok(_) => {
                     return err(
                         "CONFLICT",
@@ -1834,40 +2209,141 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
             }
         }
     }
-    let plan = make_plan(scope, actions);
+
+    let plan = make_plan_parts(scope, actions, skipped_actions);
     match approve(&a.confirm, plan.clone(), "skill add")? {
-        Gate::Dry(p) => return Ok(Output::planned(p)),
+        Gate::Dry(plan) => {
+            return Ok(Output::planned_with(
+                plan,
+                json!({"applied": false, "skills": installed_names, "skipped": skipped_names}),
+            ))
+        }
         Gate::Applied => {}
     }
-    let mut created_entity = Vec::new();
-    let mut created_links = Vec::new();
-    let outcome = (|| -> Result<()> {
-        for name in &wanted {
-            let canonical = store.join(name);
-            if !canonical.exists() {
-                fs::create_dir_all(&store).map_err(ioerr("STORE_CREATE_FAILED"))?;
-                let staging = store.join(format!(".{name}.staging-{}", std::process::id()));
-                remove_tree(&staging)?;
-                copy_tree(&found[name].dir, &staging)?;
-                fs::rename(&staging, &canonical).map_err(ioerr("INSTALL_FAILED"))?;
-                created_entity.push(canonical.clone());
+
+    let mut lock = load_lock(env, scope)?;
+    let mut prepared: Vec<(String, PathBuf, PathBuf, PathBuf, bool)> = Vec::new();
+    let pid = std::process::id();
+    for act in &plan.actions {
+        if act.kind != "create_entity" && act.kind != "overwrite_entity" {
+            continue;
+        }
+        let Some(source) = act.target.as_deref().map(PathBuf::from) else {
+            continue;
+        };
+        let Some(canonical) = act.path.as_deref().map(PathBuf::from) else {
+            continue;
+        };
+        let stage = store.join(format!(".{}.stage-{pid}", act.skill));
+        let backup = store.join(format!(".{}.backup-{pid}", act.skill));
+        let _ = remove_tree(&stage);
+        let _ = remove_tree(&backup);
+        if let Err(error) = (|| -> Result<()> {
+            fs::create_dir_all(&store).map_err(ioerr("STORE_CREATE_FAILED"))?;
+            copy_tree(&source, &stage)
+        })() {
+            for (_, _, pending_stage, _, _) in &prepared {
+                let _ = remove_tree(pending_stage);
+            }
+            let _ = remove_tree(&stage);
+            return Err(CliError {
+                code: error.code,
+                message: format!(
+                    "{}; rollback attempted for staged paths, no entities were committed",
+                    error.message
+                ),
+                exit: error.exit,
+            });
+        }
+        prepared.push((
+            act.skill.clone(),
+            canonical,
+            stage,
+            backup,
+            act.kind == "overwrite_entity",
+        ));
+    }
+
+    let mut committed: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
+    let mut created_links: Vec<PathBuf> = Vec::new();
+    let mut failure: Option<CliError> = None;
+    for (_name, canonical, stage, backup, overwrite) in &prepared {
+        if *overwrite {
+            let replace = match fs::symlink_metadata(canonical) {
+                Ok(meta) if meta.is_dir() && !is_link_meta(&meta) => fs::rename(canonical, backup)
+                    .and_then(|_| match fs::rename(stage, canonical) {
+                        Ok(()) => Ok(()),
+                        Err(error) => {
+                            let _ = fs::rename(backup, canonical);
+                            Err(error)
+                        }
+                    })
+                    .map_err(ioerr("INSTALL_FAILED")),
+                _ => err(
+                    "CONFLICT",
+                    format!("Canonical target changed: {}", canonical.display()),
+                ),
+            };
+            if let Err(error) = replace {
+                failure = Some(error);
+                break;
+            }
+        } else {
+            if fs::symlink_metadata(canonical).is_ok() {
+                failure = Some(CliError {
+                    code: "CONFLICT",
+                    message: format!("Canonical target already exists: {}", canonical.display()),
+                    exit: 1,
+                });
+                break;
+            }
+            if let Err(error) = fs::rename(stage, canonical).map_err(ioerr("INSTALL_FAILED")) {
+                failure = Some(error);
+                break;
             }
         }
+        committed.push((canonical.clone(), backup.clone(), *overwrite));
+    }
+
+    if failure.is_none() {
         for act in &plan.actions {
-            if act.kind == "link" {
-                let link = PathBuf::from(act.path.as_ref().unwrap());
-                let target = PathBuf::from(act.target.as_ref().unwrap());
-                create_link(&target, &link)?;
-                created_links.push(link);
+            if act.kind != "link" {
+                continue;
+            }
+            let Some(link) = act.path.as_deref().map(PathBuf::from) else {
+                continue;
+            };
+            let Some(target) = act.target.as_deref().map(PathBuf::from) else {
+                continue;
+            };
+            match fs::symlink_metadata(&link) {
+                Err(_) => match create_link(&target, &link) {
+                    Ok(()) => created_links.push(link),
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                },
+                Ok(meta) if is_link_meta(&meta) && points_to(&link, &target) => {}
+                Ok(_) => {
+                    failure = Some(CliError {
+                        code: "CONFLICT",
+                        message: format!("Unmanaged target already exists: {}", link.display()),
+                        exit: 1,
+                    });
+                    break;
+                }
             }
         }
-        let mut lock = load_lock(env, scope)?;
-        for name in &wanted {
-            let s = &found[name];
+    }
+
+    if failure.is_none() {
+        for name in &installed_names {
+            let skill = &found[name];
             let mut who = lock
                 .skills
                 .get(name)
-                .map(|e| e.agents.clone())
+                .map(|entry| entry.agents.clone())
                 .unwrap_or_default();
             who.extend(agents.clone());
             who.sort();
@@ -1875,33 +2351,53 @@ fn add_skills(env: &Env, a: AddArgs) -> Result<Output> {
             lock.skills.insert(
                 name.clone(),
                 LockEntry {
-                    source: s.source.clone(),
+                    source: skill.source.clone(),
                     git_ref: a.git_ref.clone(),
-                    commit: s.commit.clone(),
-                    sha256: s.sha256.clone(),
-                    skill_path: Some(s.relative_dir.clone()),
+                    commit: skill.commit.clone(),
+                    sha256: skill.sha256.clone(),
+                    skill_path: Some(skill.relative_dir.clone()),
                     agents: who,
                 },
             );
         }
-        write_lock(env, scope, &lock)
-    })();
-    if let Err(e) = outcome {
-        for l in created_links.iter().rev() {
-            let _ = remove_link(l);
+        if let Err(error) = write_lock(env, scope, &lock) {
+            failure = Some(error);
         }
-        for p in created_entity.iter().rev() {
-            let _ = remove_tree(p);
+    }
+
+    if let Some(error) = failure {
+        for link in created_links.iter().rev() {
+            let _ = remove_link(link);
+        }
+        for (canonical, backup, overwrite) in committed.iter().rev() {
+            let _ = remove_tree(canonical);
+            if *overwrite {
+                let _ = fs::rename(backup, canonical);
+            }
+        }
+        for (_, _, stage, backup, _) in &prepared {
+            let _ = remove_tree(stage);
+            let _ = remove_tree(backup);
         }
         return Err(CliError {
-            code: e.code,
-            message: format!("{}; rollback attempted for new paths", e.message),
-            exit: e.exit,
+            code: "PARTIAL_FAILURE",
+            message: format!(
+                "{}; rollback attempted for paths changed by this operation",
+                error.message
+            ),
+            exit: error.exit,
         });
     }
-    Ok(Output::new(
-        json!({"applied": true, "plan_hash": plan.hash, "skills": wanted, "agents": agents, "scope": scope, "actions": plan.actions}),
-    ))
+
+    for (_, _, stage, backup, _) in &prepared {
+        let _ = remove_tree(stage);
+        let _ = remove_tree(backup);
+    }
+    Ok(Output::new(json!({
+        "applied": true, "plan_hash": plan.hash, "skills": installed_names,
+        "agents": agents, "scope": scope, "actions": plan.actions,
+        "skipped": skipped_names,
+    })))
 }
 
 fn adopt_skill(env: &Env, a: AdoptArgs) -> Result<Output> {
@@ -2190,6 +2686,353 @@ fn remove_skills(env: &Env, a: RemoveArgs) -> Result<Output> {
     Ok(Output::new(
         json!({"applied": true, "plan_hash": plan.hash, "removed": names, "purged": a.purge}),
     ))
+}
+
+fn has_program(def: &AgentDef) -> bool {
+    def.commands.iter().any(|command| which(command).is_some())
+}
+fn agent_reference_matches(reference: &str, id: &str) -> bool {
+    reference == id
+        || find_agent(reference)
+            .map(|def| def.id == id)
+            .unwrap_or(false)
+}
+fn lock_entry_has_agent(entry: &LockEntry, id: &str) -> bool {
+    entry
+        .agents
+        .iter()
+        .any(|reference| agent_reference_matches(reference, id))
+}
+fn push_unresolved(
+    out: &mut Vec<Value>,
+    seen: &mut BTreeSet<String>,
+    code: &str,
+    message: &str,
+    skill: &str,
+    agent: Option<&str>,
+    path: Option<&Path>,
+) {
+    let key = format!(
+        "{code}|{skill}|{}|{}",
+        agent.unwrap_or(""),
+        path.map(|p| p.display().to_string()).unwrap_or_default()
+    );
+    if seen.insert(key) {
+        out.push(json!({
+            "code": code, "message": message, "skill": skill,
+            "agent": agent, "path": path.map(|p| p.display().to_string()),
+        }));
+    }
+}
+
+struct CleanRoot {
+    path: PathBuf,
+    physical: PathBuf,
+    installed: bool,
+}
+struct CleanRemovedLink {
+    path: PathBuf,
+    skill: String,
+    physical_root: PathBuf,
+    status: &'static str,
+}
+struct CleanDrop {
+    link: PathBuf,
+    skill: String,
+    agent: String,
+    reference: String,
+}
+
+fn clean_skills(env: &Env, a: CleanArgs) -> Result<Output> {
+    let scope = a.scope.one()?;
+    let filter = match &a.agent {
+        Some(id) => Some(find_agent(id)?.id),
+        None => None,
+    };
+    let all = all_agents();
+    let selected: Vec<&AgentDef> = all
+        .iter()
+        .filter(|def| filter.as_ref().map(|id| id == &def.id).unwrap_or(true))
+        .collect();
+    let store = env.store(scope);
+    let store_id = fs::canonicalize(&store).unwrap_or_else(|_| lexical_path(&store));
+    let lock_path = env.lock_path(scope);
+    let mut installed_roots = BTreeSet::new();
+    for def in &all {
+        if !has_program(def) {
+            continue;
+        }
+        if let Some(root) = env.agent_root(def, scope) {
+            if let Ok(physical) = fs::canonicalize(&root) {
+                installed_roots.insert(physical);
+            }
+        }
+    }
+    let roots: Vec<Option<CleanRoot>> = selected
+        .iter()
+        .map(|def| {
+            env.agent_root(def, scope).map(|path| {
+                let physical = fs::canonicalize(&path).unwrap_or_else(|_| lexical_path(&path));
+                CleanRoot {
+                    path,
+                    physical,
+                    installed: has_program(def),
+                }
+            })
+        })
+        .collect();
+
+    let mut removed_links = Vec::new();
+    let mut seen_unlinks = BTreeSet::new();
+    for (def, root) in selected.iter().zip(roots.iter()) {
+        let Some(root) = root else {
+            continue;
+        };
+        if root.physical == store_id {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&root.path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if !is_link_meta(&meta) {
+                continue;
+            }
+            let Some(name) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let canonical = store.join(&name);
+            if !points_to(&path, &canonical) {
+                continue;
+            }
+            let target_is_entity = fs::symlink_metadata(&canonical)
+                .map(|meta| meta.is_dir() && !is_link_meta(&meta))
+                .unwrap_or(false);
+            let remove_broken = !target_is_entity;
+            let remove_live = !root.installed && !installed_roots.contains(&root.physical);
+            if (remove_broken || remove_live)
+                && seen_unlinks.insert((root.physical.clone(), name.clone()))
+            {
+                removed_links.push(CleanRemovedLink {
+                    path,
+                    skill: name,
+                    physical_root: root.physical.clone(),
+                    status: if remove_broken {
+                        "remove_broken_link"
+                    } else {
+                        "remove_link"
+                    },
+                });
+            }
+        }
+        let _ = def;
+    }
+
+    let mut actions = Vec::new();
+    for removed in &removed_links {
+        let canonical = store.join(&removed.skill);
+        actions.push(action(
+            "unlink",
+            &removed.skill,
+            None,
+            Some(&removed.path),
+            Some(&canonical),
+            removed.status,
+        ));
+    }
+
+    let lock = load_lock(env, scope)?;
+    let mut drops = Vec::new();
+    let mut seen_drops = BTreeSet::new();
+    for removed in &removed_links {
+        let Some(entry) = lock.skills.get(&removed.skill) else {
+            continue;
+        };
+        for def in &all {
+            if has_program(def) {
+                continue;
+            }
+            let Some(root) = env.agent_root(def, scope) else {
+                continue;
+            };
+            let physical = fs::canonicalize(&root).unwrap_or_else(|_| lexical_path(&root));
+            if physical != removed.physical_root {
+                continue;
+            }
+            for reference in &entry.agents {
+                if agent_reference_matches(reference, &def.id)
+                    && seen_drops.insert((
+                        removed.skill.clone(),
+                        reference.clone(),
+                        removed.physical_root.clone(),
+                    ))
+                {
+                    drops.push(CleanDrop {
+                        link: removed.path.clone(),
+                        skill: removed.skill.clone(),
+                        agent: def.id.clone(),
+                        reference: reference.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    let mut unresolved = Vec::new();
+    let mut unresolved_seen = BTreeSet::new();
+    let mut seen_repairs = BTreeSet::new();
+    for (def, root) in selected.iter().zip(roots.iter()) {
+        let Some(root) = root else {
+            continue;
+        };
+        if !root.installed || root.physical == store_id {
+            continue;
+        }
+        for (name, entry) in &lock.skills {
+            if !lock_entry_has_agent(entry, &def.id) {
+                continue;
+            }
+            let canonical = store.join(name);
+            let target_is_entity = fs::symlink_metadata(&canonical)
+                .map(|meta| meta.is_dir() && !is_link_meta(&meta))
+                .unwrap_or(false);
+            if !target_is_entity {
+                push_unresolved(
+                    &mut unresolved,
+                    &mut unresolved_seen,
+                    "MISSING_ENTITY",
+                    "Locked skill is missing from the Canonical Store",
+                    name,
+                    Some(&def.id),
+                    Some(&canonical),
+                );
+                continue;
+            }
+            if !seen_repairs.insert((root.physical.clone(), name.clone())) {
+                continue;
+            }
+            let link = root.path.join(name);
+            match fs::symlink_metadata(&link) {
+                Err(_) => actions.push(action(
+                    "relink",
+                    name,
+                    Some(&def.id),
+                    Some(&link),
+                    Some(&canonical),
+                    "create",
+                )),
+                Ok(meta) if is_link_meta(&meta) && points_to(&link, &canonical) => {}
+                Ok(_) => push_unresolved(
+                    &mut unresolved,
+                    &mut unresolved_seen,
+                    "TARGET_CONFLICT",
+                    "A non-managed target blocks restoring the locked link",
+                    name,
+                    Some(&def.id),
+                    Some(&link),
+                ),
+            }
+        }
+    }
+
+    for drop in &drops {
+        actions.push(action(
+            "forget_agent",
+            &drop.skill,
+            Some(&drop.agent),
+            Some(&lock_path),
+            None,
+            "remove_lock_reference",
+        ));
+    }
+    let plan = make_plan(scope, actions);
+    match approve(&a.confirm, plan.clone(), "skill clean")? {
+        Gate::Dry(plan) => {
+            return Ok(Output::planned_with(
+                plan,
+                json!({"applied": false, "unresolved": unresolved}),
+            ))
+        }
+        Gate::Applied => {}
+    }
+
+    let mut removed_paths = Vec::new();
+    let mut restored_paths = Vec::new();
+    let mut failures = Vec::new();
+    for act in &plan.actions {
+        let Some(display_path) = act.path.as_deref() else {
+            continue;
+        };
+        let path = PathBuf::from(display_path);
+        match act.kind.as_str() {
+            "unlink" => match remove_link(&path) {
+                Ok(()) => removed_paths.push(path),
+                Err(error) => failures.push(format!("{}: {}", path.display(), error.message)),
+            },
+            "relink" => {
+                let Some(target) = act.target.as_deref() else {
+                    continue;
+                };
+                match create_link(Path::new(target), &path) {
+                    Ok(()) => restored_paths.push(path),
+                    Err(error) => failures.push(format!("{}: {}", path.display(), error.message)),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut lock = lock;
+    let removed_set: BTreeSet<PathBuf> = removed_paths.iter().cloned().collect();
+    let mut lock_changed = false;
+    let mut removed_references = Vec::new();
+    for drop in &drops {
+        if !removed_set.contains(&drop.link) {
+            continue;
+        }
+        if let Some(entry) = lock.skills.get_mut(&drop.skill) {
+            let before = entry.agents.len();
+            entry
+                .agents
+                .retain(|reference| reference != &drop.reference);
+            if entry.agents.len() != before {
+                lock_changed = true;
+                removed_references.push(json!({
+                    "skill": drop.skill, "agent": drop.agent, "reference": drop.reference,
+                }));
+            }
+        }
+    }
+    if lock_changed {
+        if let Err(error) = write_lock(env, scope, &lock) {
+            failures.push(format!("lock: {}", error.message));
+        }
+    }
+    if !failures.is_empty() {
+        for path in &restored_paths {
+            let _ = remove_link(path);
+        }
+        return err("PARTIAL_FAILURE", failures.join("; "));
+    }
+
+    Ok(Output::new(json!({
+        "applied": true,
+        "plan_hash": plan.hash,
+        "scope": scope,
+        "actions": plan.actions,
+        "removed_links": removed_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "restored_links": restored_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "removed_lock_references": removed_references,
+        "unresolved": unresolved,
+    })))
 }
 
 struct FetchedSkill {
@@ -2699,6 +3542,10 @@ fn dispatch(cli: &Cli) -> Result<Output> {
                     source: a.source.clone(),
                     skills: a.skills.clone(),
                     agents: a.agents.clone(),
+                    all: a.all,
+                    skip_existing: a.skip_existing,
+                    excludes: a.excludes.clone(),
+                    list: a.list,
                     subdir: a.subdir.clone(),
                     git_ref: a.git_ref.clone(),
                     scope: a.scope.clone(),
@@ -2719,6 +3566,11 @@ fn dispatch(cli: &Cli) -> Result<Output> {
                 }),
                 SkillCommand::Update(a) => SkillCommand::Update(UpdateArgs {
                     skills: a.skills.clone(),
+                    scope: a.scope.clone(),
+                    confirm: a.confirm.clone(),
+                }),
+                SkillCommand::Clean(a) => SkillCommand::Clean(CleanArgs {
+                    agent: a.agent.clone(),
                     scope: a.scope.clone(),
                     confirm: a.confirm.clone(),
                 }),
@@ -2761,6 +3613,7 @@ fn command_name(c: &Commands) -> String {
                 SkillCommand::Adopt(_) => "adopt",
                 SkillCommand::Remove(_) => "remove",
                 SkillCommand::Update(_) => "update",
+                SkillCommand::Clean(_) => "clean",
             }
         ),
         Commands::Sync(_) => "sync".into(),
@@ -2806,6 +3659,24 @@ fn table(headers: &[&str], rows: Vec<Vec<String>>) {
 fn section(label: &str, value: &Value) {
     println!("{label}: {}", cell(value));
 }
+fn render_unresolved(result: &Value) {
+    let unresolved = result["unresolved"].as_array().cloned().unwrap_or_default();
+    if unresolved.is_empty() {
+        return;
+    }
+    let rows = unresolved
+        .into_iter()
+        .map(|issue| {
+            vec![
+                cell(&issue["code"]),
+                cell(&issue["agent"]),
+                cell(&issue["skill"]),
+                cell(&issue["message"]),
+            ]
+        })
+        .collect();
+    table(&["UNRESOLVED", "AGENT", "SKILL", "MESSAGE"], rows);
+}
 fn render_human(command: &str, response: &Value) {
     if response["ok"] != true {
         println!(
@@ -2819,33 +3690,60 @@ fn render_human(command: &str, response: &Value) {
     if let Some(plan) = response.get("plan").filter(|p| !p.is_null()) {
         println!("Plan scope: {}", cell(&plan["scope"]));
         println!("Plan hash: {}", cell(&plan["hash"]));
-        let rows = plan["actions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
+        let plan_actions = plan["actions"].as_array().cloned().unwrap_or_default();
+        let has_hashes = plan_actions
+            .iter()
+            .any(|a| a.get("old_sha256").is_some() || a.get("new_sha256").is_some());
+        let rows = plan_actions
+            .iter()
             .map(|a| {
-                vec![
+                let mut row = vec![
                     cell(&a["kind"]),
                     cell(&a["skill"]),
                     cell(&a["agent"]),
                     cell(&a["status"]),
                     cell(&a["path"]),
                     cell(&a["target"]),
-                ]
+                ];
+                if has_hashes {
+                    row.push(cell(&a["old_sha256"]));
+                    row.push(cell(&a["new_sha256"]));
+                }
+                row
             })
             .collect();
-        table(
-            &["ACTION", "SKILL", "AGENT", "STATUS", "PATH", "TARGET"],
-            rows,
-        );
-        if plan["actions"]
-            .as_array()
-            .map(|a| a.is_empty())
-            .unwrap_or(true)
-        {
+        if has_hashes {
+            table(
+                &[
+                    "ACTION",
+                    "SKILL",
+                    "AGENT",
+                    "STATUS",
+                    "PATH",
+                    "TARGET",
+                    "OLD SHA256",
+                    "NEW SHA256",
+                ],
+                rows,
+            );
+        } else {
+            table(
+                &["ACTION", "SKILL", "AGENT", "STATUS", "PATH", "TARGET"],
+                rows,
+            );
+        }
+        let skipped = plan["skipped"].as_array().cloned().unwrap_or_default();
+        if !skipped.is_empty() {
+            let rows = skipped
+                .iter()
+                .map(|a| vec![cell(&a["kind"]), cell(&a["skill"]), cell(&a["status"])])
+                .collect();
+            table(&["SKIPPED", "SKILL", "REASON"], rows);
+        }
+        render_unresolved(result);
+        if plan_actions.is_empty() {
             println!("No changes required.");
-        } else if response["result"].get("applied").is_none() {
+        } else if response["result"]["applied"] != true {
             println!(
                 "Dry run: no changes made. Re-run with --yes or --plan-hash {} to apply.",
                 cell(&plan["hash"])
@@ -2854,6 +3752,24 @@ fn render_human(command: &str, response: &Value) {
         return;
     }
     match command {
+        "skill add" if result.get("available").is_some() => {
+            let available = result["available"].as_array().cloned().unwrap_or_default();
+            let rows = available
+                .iter()
+                .map(|skill| {
+                    vec![
+                        cell(&skill["name"]),
+                        cell(&skill["path"]),
+                        cell(&skill["description"]),
+                    ]
+                })
+                .collect();
+            table(&["NAME", "PATH", "DESCRIPTION"], rows);
+            println!(
+                "Available skills: {}",
+                result["available"].as_array().map(|a| a.len()).unwrap_or(0)
+            );
+        }
         "agent list" => {
             let rows = result["agents"]
                 .as_array()
@@ -2915,7 +3831,8 @@ fn render_human(command: &str, response: &Value) {
                 cell(&result["agent"]),
                 cell(&result["display_name"])
             );
-            for s in result["scopes"].as_array().cloned().unwrap_or_default() {
+            let scopes = result["scopes"].as_array().cloned().unwrap_or_default();
+            for s in &scopes {
                 println!();
                 println!("[{}]", cell(&s["scope"]));
                 section("Name", &s["display_name"]);
@@ -2926,6 +3843,10 @@ fn render_human(command: &str, response: &Value) {
                 section("Link kind", &s["skills_root"]["link_kind"]);
                 section("Link target", &s["skills_root"]["target"]);
                 section("Skills count", &s["skills_count"]);
+            }
+            if scopes.is_empty() {
+                println!();
+                println!("No project-scope content in this directory.");
             }
         }
         "skill list" => {
@@ -3018,6 +3939,15 @@ fn render_human(command: &str, response: &Value) {
                     .collect();
                 table(&["ACTION", "SKILL", "AGENT", "STATUS"], rows);
             }
+            if let Some(skipped) = result["skipped"].as_array() {
+                if !skipped.is_empty() {
+                    println!(
+                        "Skipped existing: {}",
+                        skipped.iter().map(cell).collect::<Vec<_>>().join(", ")
+                    );
+                }
+            }
+            render_unresolved(result);
             if result.get("added") == Some(&json!(true)) {
                 println!("Added custom agent: {}", cell(&result["agent"]));
             } else if result.get("removed") == Some(&json!(false)) {

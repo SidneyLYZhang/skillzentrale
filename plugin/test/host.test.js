@@ -17,6 +17,7 @@ test('authenticated Host transport creates gated localized Sessions without send
   let createdRequest;
   let created = 0;
   let lastOptions;
+  let lastArgs;
   const caller = { id: 'caller', session: { id: 'caller' } };
   agents.set('caller', caller);
   const ctx = {
@@ -64,7 +65,7 @@ test('authenticated Host transport creates gated localized Sessions without send
   const archive = tarGz(archiveEntries());
   const fetchImpl = async (url) => response(url.includes('/commits/') ? { sha: 'a'.repeat(40) } : archive);
   let calls = 0;
-  const execute = async (_binary, args, options) => { calls++; lastOptions = options; return { args, changed: true }; };
+  const execute = async (_binary, args, options) => { calls++; lastOptions = options; lastArgs = args; return { args, changed: true }; };
   const plugin = createHostPlugin(ctx, {}, (tool) => tool, { cacheRoot, fetchImpl, execute });
   const request = (locale) => new Request('http://localhost/skillzentrale/create', {
     method: 'POST',
@@ -123,5 +124,15 @@ test('authenticated Host transport creates gated localized Sessions without send
     assert.equal(lastOptions.cwd, 'K:/caller-project');
     await tools.get('skillzentrale_query').execute({ action: 'skill.list' }, { agent: caller, signal, host: { id: 'remote', cwd: 'K:/remote-project' } });
     assert.equal(lastOptions.cwd, 'K:/remote-project');
+    await tools.get('skillzentrale_query').execute({ action: 'agent.scan', all: true, scope: 'project' }, { agent: caller, signal });
+    assert.deepEqual(lastArgs, ['agent', 'scan', '--all', '--project', '--json']);
+    await tools.get('skillzentrale_query').execute({ action: 'skill.available', source: 'repo', exclude: ['a*'] }, { agent: caller, signal });
+    assert.deepEqual(lastArgs, ['skill', 'add', 'repo', '--list', '--exclude', 'a*', '--json']);
+    await tools.get('skillzentrale_mutate').execute({ action: 'plan', operation: 'skill.clean', agent: 'dsh', scope: 'global' }, { agent: caller, signal });
+    assert.deepEqual(lastArgs, ['skill', 'clean', '--agent', 'dsh', '--global', '--json', '--dry-run']);
+    await tools.get('skillzentrale_mutate').execute({
+      action: 'plan', operation: 'skill.add', source: 'repo', all: true, agents: ['dsh'], skipExisting: true, scope: 'project',
+    }, { agent: caller, signal });
+    assert.deepEqual(lastArgs, ['skill', 'add', 'repo', '--all', '--agent', 'dsh', '--skip-existing', '--project', '--json', '--dry-run']);
   } finally { plugin.dispose(); await rm(cacheRoot, { recursive: true, force: true }); }
 });

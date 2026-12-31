@@ -4,10 +4,25 @@ import { applyMutation, buildArgs, hashPlan, planMutation } from '../lib/plan.js
 
 test('query and mutation argv are allow-listed', () => {
   assert.deepEqual(buildArgs('skill.list'), ['skill', 'list', '--json']);
+  assert.deepEqual(buildArgs('skill.list', { scope: 'project' }), ['skill', 'list', '--project', '--json']);
+  assert.deepEqual(buildArgs('agent.scan', { all: true, scope: 'project' }), ['agent', 'scan', '--all', '--project', '--json']);
   assert.deepEqual(buildArgs('skill.remove', { skill: 'demo', agent: 'dsh', scope: 'global' }), ['skill', 'remove', 'demo', '--agent', 'dsh', '--global', '--json']);
+  assert.deepEqual(buildArgs('skill.clean', { agent: 'dsh', scope: 'project' }), ['skill', 'clean', '--agent', 'dsh', '--project', '--json']);
+  assert.deepEqual(buildArgs('skill.available', { source: 'repo', subdir: 'skills', gitRef: 'main', exclude: ['a*', 'b'] }), [
+    'skill', 'add', 'repo', '--list', '--subdir', 'skills', '--ref', 'main', '--exclude', 'a*', '--exclude', 'b', '--json',
+  ]);
+  assert.deepEqual(buildArgs('skill.add', {
+    source: 'repo', all: true, agents: ['dsh'], skipExisting: true, exclude: ['a*'], subdir: 'skills', gitRef: 'main', scope: 'global',
+  }), [
+    'skill', 'add', 'repo', '--all', '--agent', 'dsh', '--skip-existing', '--exclude', 'a*', '--subdir', 'skills', '--ref', 'main', '--global', '--json',
+  ]);
   assert.throws(() => buildArgs('agent.redirect', { agent: 'dsh', target: 'x' }), /unsupported action/);
   assert.throws(() => buildArgs('skill.add', { source: '--purge', skills: ['x'], agents: ['dsh'], scope: 'global' }), /non-option/);
   assert.throws(() => buildArgs('skill.add', { source: 'repo', skills: ['x'], agents: ['dsh'], scope: 'all' }), /scope/);
+  assert.throws(() => buildArgs('skill.add', { source: 'repo', all: true, skills: ['x'], agents: ['dsh'], scope: 'global' }), /mutually exclusive/);
+  assert.throws(() => buildArgs('skill.add', { source: 'repo', all: true, agents: [], scope: 'global' }), /1 to 64/);
+  assert.throws(() => buildArgs('skill.add', { source: 'repo', skills: ['x'], agents: ['dsh'], skipExisting: 'yes', scope: 'global' }), /boolean/);
+  assert.throws(() => buildArgs('skill.available', { source: 'repo', scope: 'global' }), /unsupported|scope/i);
 });
 
 test('apply requires a matching plan hash and explicit confirmation', async () => {

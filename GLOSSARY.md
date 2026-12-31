@@ -40,6 +40,22 @@ _Avoid_: Running Agent, Available Program
 在本机证据中确认程序、配置或 **Skills Root** 存在的结果。
 _Avoid_: Supported Agent
 
+**Installed Agent**:
+在 **Agent Discovery** 中同时发现可执行程序与配置或 **Skills Root** 证据的 **Agent**。
+_Avoid_: Supported Agent, Configured Agent
+
+**Cleanup Eligibility**:
+一个 **Agent** 在 **Cleanup** 中是否按未安装处理；判定为找不到可执行程序，残留的配置、**Skills Root** 或项目内容均不改变结果。它不等同于 **Agent Discovery** 的状态。
+_Avoid_: Using Agent Discovery status as cleanup eligibility
+
+**Managed Link**:
+由 Skillzentrale 创建并指向 **Canonical Store** 实体的技能目录链接。
+_Avoid_: Any symbolic link or junction
+
+**Cleanup**:
+只协调 **Managed Link** 与技能归属关系的操作；它不改变 **Canonical Store** 中的实体，也不处理非受管技能。
+_Avoid_: Purge, Adoption, Reinstall
+
 **Update Candidate**:
 受 Git 来源锁管理、本地内容与锁一致且来源中该 **Skill** 内容与锁不同的 **Skill**。
 _Avoid_: Any New Commit, Modified Skill

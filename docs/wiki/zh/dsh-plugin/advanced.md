@@ -2,7 +2,13 @@
 
 ## 职责边界
 
-Host 拥有工具、计划哈希、认证 HTTP 路由、上游缓存和 Session 创建；薄 Client 只注册本地化命令并展示回执。没有独立管理页面。Host 侧工具调用使用调用 Agent 的工作目录，项目级修改落在当前项目。
+Host 拥有工具、计划哈希、认证 HTTP 路由、上游缓存和 Session 创建；薄 Client 只注册本地化命令并展示回执。没有独立管理页面，公开工具仍只有 `skillzentrale_query` 与 `skillzentrale_mutate`。Host 侧工具调用使用调用 Agent 的工作目录，项目级操作落在当前项目；支持 scope 的查询会把调用方提供的 scope 传给 CLI。
+
+## 查询、批量安装与清理
+
+- 查询：`agent.scan` 的 `all` 只扩展检测状态；`skill.available` 通过 `skill add --list` 读取显式来源，是只读操作，但会访问本地或 Git 来源，远程可能需要网络，不能当作修改。`agent.scan`、`agent.list`、`agent.show`、`skill.list`、`skill.show`、`doctor` 接受可选 scope；`skill.available` 不接受 scope。
+- 修改：新增 `skill.clean`；`skill.add` 支持 `all`、`skipExisting`、`exclude`、`subdir`、`gitRef`。`all` 与 `skills` 互斥，`agents` 与显式 scope 仍必填；`skill.clean` 的 scope 必填，`agent` 可选。所有操作仍先 plan，再以精确 `expectedPlanHash` 与 `confirm=true` apply；`--yes`、redirect 与 purge 不暴露。
+- 边界不变：`skill.clean` 只协调受管链接与锁引用，不删除实体或非受管内容；`skill.add --all` 只在明确选择全部技能时覆盖规范库中的同名普通目录，失败回滚，成功后不保留旧内容备份。
 
 ## 创建流程与安全
 
@@ -16,4 +22,4 @@ Client 的 `/skillzentrale-create` 向同源 `/skillzentrale/create` 发送带�
 
 Agent 目录包括 Vercel 最新集合、DSH 与 `~/.skillzentrale/config.json` 自定义定义；旧 ID 为兼容别名。自定义配置只声明元数据，不执行命令。涉及高风险根改址或实体清除仍在 CLI 中执行。
 
-插件状态不是持久会话日志；重启 Host 后内存阶段丢失。插件无 npm 依赖。Agent 工具不提供 redirect/purge。不同平台目录链接由 Rust 核心处理：Windows 使用 Junction，Unix 使用符号链接，不静默复制。
+插件状态不是持久会话日志；重启 Host 后内存阶段丢失。插件无 npm 依赖。Agent 工具不提供 `--yes`、redirect 或 purge。不同平台目录链接由 Rust 核心处理：Windows 使用 Junction，Unix 使用符号链接，不静默复制。

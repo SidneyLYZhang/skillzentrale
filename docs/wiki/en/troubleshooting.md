@@ -1,17 +1,24 @@
 # Troubleshooting
 
 - **`skillzentrale` not found**: add the extracted Release directory to PATH and reopen the terminal; configure `binaryPath` for the plugin if needed.
-- **Agent absent from `scan`**: check `agent list` for support, then inspect program/config/root evidence with `agent show <id>` and its two scopes. Add unlisted adapters with `agent add`.
+- **Agent absent from `scan`**: check `agent list` for support, then inspect program/config/root evidence with `agent show <id>` and its two scopes. Configuration-only or command-only records require `agent scan --all`; project-scope records require at least one direct entry in the current directory's project Skills Root, and `--all` does not bypass that rule. Add unlisted adapters with `agent add`.
+- **`agent show <id> --project` is empty**: the current directory has no project-scope content. The command succeeds with `scopes: []` and the human output says `No project-scope content in this directory.` This is not an error. `agent scan --all` likewise does not show an empty project root.
 - **`UNKNOWN_AGENT`**: fix the ID or use a compatibility alias; unknown filters fail instead of returning an empty success.
 - **`INVALID_CONFIG` / `CONFIG_*`**: inspect `version: 1` and fields in `~/.skillzentrale/config.json`; corrupt configuration is not ignored.
-- **`CONFLICT`**: a different entity with the same name exists in the canonical store. Inspect both; no merge is attempted.
+- **`CONFLICT`**: ordinary `--skill` found different content with the same name in the canonical store, or any write met a symlink/Junction entity, a non-directory canonical path, or an unmanaged Agent target. `--all` overwrites only same-name ordinary directories in the Canonical Store. Inspect paths and hashes; no merge is attempted.
 - **`MODIFIED` / `LOCK_MODIFIED`**: local content differs from the lock. Keep the edit and use doctor rather than overwriting it.
 - **`AGENT_SCOPE_UNSUPPORTED`**: that Agent has no root for the requested scope; project-only adapters reject global operations.
 - **`LINK_CREATE_FAILED`**: check local-volume targets, permissions and collisions. Windows Junction does not support mapped network drives; do not mask this with manual copies.
 - **`skill list --updatable` exits non-zero**: network/source resolution errors are explicit; plain `skill list` is offline for local inspection.
 - **`doctor` exits 2**: problems such as broken links, drift or bad locks were found. Read `issues`; this is a diagnostic status, not a crash.
+- **`skill clean` removed a still-needed link**: cleanup eligibility checks only whether an executable is found on PATH; configuration, Skills Root or project residue is not installation evidence. Confirm Agent program discovery and `agent scan` output in the correct environment before cleaning.
+- **`skill clean` reports `MISSING_ENTITY` but exits 0**: the missing entity is reported as an `unresolved` warning and the installed Agent's lock reference is retained; clean neither deletes nor recreates entities, so recovery is left to other flows.
+- **`--skip-existing` skipped a skill**: a same-name item exists in the Canonical Store or a target Agent root (including broken, invalid or unmanaged entries), so the whole skill is skipped. Inspect and explicitly resolve that path.
+- **`skill add --all` overwrote local modifications**: this is the explicit semantics without `--skip-existing`. Compare `old_sha256`/`new_sha256` with `--dry-run --json`; add `--skip-existing` or use `--skill` when local content must be kept.
+- **`--list` rejects an argument / `SELECTION_CONFLICT`**: `--list` accepts only the source, `--subdir`, `--ref`, `--exclude`, and `--json`. Using `--all` with `--skill`, or naming an explicitly selected `--skill` in `--exclude`, returns `SELECTION_CONFLICT`.
 - **Plugin tools missing**: check DSH version, applied bundle, CLI PATH and row config. Creation actions also need the Web carrier.
+- **Plugin `skill.available` returns nothing**: this read-only action reads an explicit local or Git source, and remote sources need network access; it writes no entities, links or locks. `agent.scan` with `all` only widens detection states and does not bypass project-root filtering.
 - **Creation failed or no result**: inspect the localized Client receipt and Host error code; verify GitHub and home-directory permissions. Do not blind-retry. If a verified cache exists, explicitly use `/skillzentrale-create-cached`.
 - **No implement after grill**: it requires a real `/grill-with-docs` invocation and a normally completed turn. Cancel/error/ordinary messages do not advance; check winner conflicts.
 - **No message after creation**: this is intentional. Open the returned Session and personally send `/grill-with-docs`, then `/implement`.
-- **Old version reported**: `skillzentrale --version` must be 0.2.0. Replace old binaries with the matching v0.2.0 archive and recompose the plugin.
+- **Old version reported**: `skillzentrale --version` must be 0.3.0. Replace old binaries with the matching v0.3.0 archive and recompose the plugin.
