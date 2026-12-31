@@ -46,7 +46,7 @@ fn scan_lists_fixture_agents_without_creating_paths() {
     let (code, json) = run(
         home.path(),
         project.path(),
-        &["agent", "scan", "--global", "--json"],
+        &["agent", "scan", "--global", "--all", "--json"],
     );
     assert_eq!(code, 0);
     assert_eq!(json["schema_version"], 1);

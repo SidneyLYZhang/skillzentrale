@@ -4,20 +4,27 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
-fn run_in(home: &Path, cwd: &Path, args: &[&str], path: &Path) -> (i32, Value) {
+#[cfg(windows)]
+fn test_search_path(path: &Path) -> std::ffi::OsString {
     let mut dirs = vec![path.to_path_buf()];
-    #[cfg(windows)]
-    {
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            dirs.push(
-                PathBuf::from(root)
-                    .join("System32")
-                    .join("WindowsPowerShell")
-                    .join("v1.0"),
-            );
-        }
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        dirs.push(
+            PathBuf::from(root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0"),
+        );
     }
-    let search_path = std::env::join_paths(dirs).unwrap();
+    std::env::join_paths(dirs).unwrap()
+}
+
+#[cfg(not(windows))]
+fn test_search_path(path: &Path) -> std::ffi::OsString {
+    path.as_os_str().to_os_string()
+}
+
+fn run_in(home: &Path, cwd: &Path, args: &[&str], path: &Path) -> (i32, Value) {
+    let search_path = test_search_path(path);
     let out = Command::new(env!("CARGO_BIN_EXE_skillzentrale"))
         .args(args)
         .current_dir(cwd)
@@ -38,19 +45,7 @@ fn run_in(home: &Path, cwd: &Path, args: &[&str], path: &Path) -> (i32, Value) {
 }
 
 fn run_raw_in(home: &Path, cwd: &Path, args: &[&str], path: &Path) -> (i32, String) {
-    let mut dirs = vec![path.to_path_buf()];
-    #[cfg(windows)]
-    {
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            dirs.push(
-                PathBuf::from(root)
-                    .join("System32")
-                    .join("WindowsPowerShell")
-                    .join("v1.0"),
-            );
-        }
-    }
-    let search_path = std::env::join_paths(dirs).unwrap();
+    let search_path = test_search_path(path);
     let out = Command::new(env!("CARGO_BIN_EXE_skillzentrale"))
         .args(args)
         .current_dir(cwd)
