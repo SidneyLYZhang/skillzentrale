@@ -2,11 +2,11 @@
 
 ## 前置条件
 
-需要能运行插件的 DSH `0.4.0-rc.1`（manifest `engines.dsh` 为 `^0.4.0-rc.1`），以及按 [CLI 安装说明](../installation.md) 放到 PATH 的 `skillzentrale` 0.3.0。本版本插件为 0.3.0；插件没有 npm 依赖或安装脚本。
+需要能运行插件的 DSH `0.4.0-rc.1`（manifest `engines.dsh` 为 `^0.4.0-rc.1`），以及按 [CLI 安装说明](../installation.md) 放到 PATH 的 `skillzentrale` 0.3.2。本版本插件为 0.3.2；插件没有 npm 依赖或安装脚本。
 
 ## 从官方界面安装
 
-1. 从 [v0.3.0 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.0) 下载并解压 `skillzentrale-dsh-plugin.zip`，或使用仓库的 `plugin/` 目录。
+1. 从 [v0.3.2 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.2) 下载并解压 `skillzentrale-dsh-plugin.zip`，或使用仓库的 `plugin/` 目录。
 2. 打开 **Plugins**，选择添加本地插件/本地目录，选到包含 `package.json` 的目录（不是它的上级或内部 `lib`）。
 3. 启用名为 `local.skillzentrale.dsh` 的行，检查中英文标题、描述、图标和详情，确认无版本/清单诊断。
 4. 重新加载或在新会话中验证工具。安装第三方插件会执行 Host 代码，应仅安装已校验来源。

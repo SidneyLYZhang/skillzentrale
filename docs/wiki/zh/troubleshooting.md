@@ -21,4 +21,4 @@
 - **`/skillzentrale-create` 无结果或显示网络失败**：检查 Client 回执、GitHub 访问和 Home 权限；不要不断重试，先解决错误码。已有可用缓存时由用户明确调用 `/skillzentrale-create-cached`。
 - **grill 后没有 implement**：必须是用户真正 `/grill-with-docs` 调用且回合正常 completed；取消/出错/普通消息不推进。检查 winner 冲突和回执。
 - **创建后没自动发消息**：这是设计要求。从 Sessions 打开并亲自输入 `/grill-with-docs` 与 `/implement`。
-- **版本仍旧**：`skillzentrale --version` 应为 0.3.0；下载对应平台/架构的 v0.3.0 归档并覆盖旧二进制，插件包也应重新安装/重建。
+- **版本仍旧**：`skillzentrale --version` 应为 0.3.2；下载对应平台/架构的 v0.3.2 归档并覆盖旧二进制，插件包也应重新安装/重建。

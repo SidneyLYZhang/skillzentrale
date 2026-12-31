@@ -12,7 +12,7 @@ Skillzentrale adds local skill management to DeepSeek Harness. The Host half own
 ## Requirements and installation
 
 - DSH `0.4.0-rc.1` (declared as `engines.dsh: ^0.4.0-rc.1`).
-- This plugin version is `0.3.0`; it requires the matching `skillzentrale` 0.3.0 Rust CLI on `PATH`, or `binaryPath` in this plugin row's configuration. No npm dependencies or install scripts are required.
+- This plugin version is `0.3.2`; it requires the matching `skillzentrale` 0.3.2 Rust CLI on `PATH`, or `binaryPath` in this plugin row's configuration. No npm dependencies or install scripts are required.
 - Install from **Plugins → Add plugin → local directory** (or unzip the Release plugin archive and select that directory). Enable the row, then open a new Session. Do not add obsolete `dsh.meta`, `dsh-plugin.json` or host-descriptor files; the installed DSH 0.4 contract uses the bundle manifest, `engines.dsh`, locale metadata, icon and `meta.detail`.
 
 ## Usage

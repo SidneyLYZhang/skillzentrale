@@ -21,4 +21,4 @@
 - **Creation failed or no result**: inspect the localized Client receipt and Host error code; verify GitHub and home-directory permissions. Do not blind-retry. If a verified cache exists, explicitly use `/skillzentrale-create-cached`.
 - **No implement after grill**: it requires a real `/grill-with-docs` invocation and a normally completed turn. Cancel/error/ordinary messages do not advance; check winner conflicts.
 - **No message after creation**: this is intentional. Open the returned Session and personally send `/grill-with-docs`, then `/implement`.
-- **Old version reported**: `skillzentrale --version` must be 0.3.0. Replace old binaries with the matching v0.3.0 archive and recompose the plugin.
+- **Old version reported**: `skillzentrale --version` must be 0.3.2. Replace old binaries with the matching v0.3.2 archive and recompose the plugin.

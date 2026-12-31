@@ -57,7 +57,7 @@ cargo install --path .
 skillzentrale --version
 ```
 
-`skillzentrale --version` must print `skillzentrale 0.3.0`.
+`skillzentrale --version` must print `skillzentrale 0.3.2`.
 
 The DSH plugin invokes `skillzentrale` directly with an argument array, never through a shell. It searches `PATH` by default. If you did not use `cargo install`, add `target/release` to `PATH` or set `binaryPath` in the plugin row's configuration.
 
@@ -232,7 +232,7 @@ plugin_manager(action="install_bundle", target="<absolute-path>/skillzentrale/pl
 
 Then inspect the plugin title, localized descriptions, icon, and diagnostics, and confirm the DSH version requirement. There are no Node.js dependencies to install or build step for the plugin. Make sure the CLI is on `PATH` before use.
 
-This plugin version is `0.3.0` and requires the `skillzentrale` 0.3.0 CLI for the new query, batch-install, and cleanup actions.
+This plugin version is `0.3.2` and requires the `skillzentrale` 0.3.2 CLI for the new query, batch-install, and cleanup actions.
 
 ### Plugin behavior
 

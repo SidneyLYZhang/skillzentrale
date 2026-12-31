@@ -57,7 +57,7 @@ cargo install --path .
 skillzentrale --version
 ```
 
-`skillzentrale --version` 应显示 `skillzentrale 0.3.0`。
+`skillzentrale --version` 应显示 `skillzentrale 0.3.2`。
 
 DSH 插件通过可执行文件名 `skillzentrale` 调用 CLI，不经过 shell。默认从 `PATH` 查找该程序；若不是用 `cargo install` 安装，请把 `target/release` 加入 `PATH`，或按插件配置中提供的二进制路径选项指向可执行文件。
 
@@ -234,7 +234,7 @@ plugin_manager(action="install_bundle", target="<绝对路径>/skillzentrale/plu
 
 安装后检查插件标题、中文/英文描述、图标和诊断，并查看依赖版本是否兼容。插件不要求 Node.js 依赖安装或构建步骤。首次运行 CLI 前确保它已在 `PATH` 中。
 
-本版本插件为 `0.3.0`，需要 `skillzentrale` 0.3.0 CLI 才能使用新增的查询、批量安装与清理动作。
+本版本插件为 `0.3.2`，需要 `skillzentrale` 0.3.2 CLI 才能使用新增的查询、批量安装与清理动作。
 
 ### 插件能做什么
 

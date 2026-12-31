@@ -2,11 +2,11 @@
 
 ## Requirements
 
-You need DSH `0.4.0-rc.1` with support for this bundle (`engines.dsh` accepts `^0.4.0-rc.1`) and the `skillzentrale` 0.3.0 CLI on PATH, installed from a Release as described in [CLI installation](../installation.md). This plugin version is 0.3.0 and has no npm dependencies or install scripts.
+You need DSH `0.4.0-rc.1` with support for this bundle (`engines.dsh` accepts `^0.4.0-rc.1`) and the `skillzentrale` 0.3.2 CLI on PATH, installed from a Release as described in [CLI installation](../installation.md). This plugin version is 0.3.2 and has no npm dependencies or install scripts.
 
 ## Install from the official UI
 
-1. Download and extract `skillzentrale-dsh-plugin.zip` from the [v0.3.0 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.0), or use the repository's `plugin/` directory.
+1. Download and extract `skillzentrale-dsh-plugin.zip` from the [v0.3.2 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.2), or use the repository's `plugin/` directory.
 2. Open **Plugins**, add a local plugin/directory, and select the directory containing `package.json` (not its parent or `lib`).
 3. Enable the `local.skillzentrale.dsh` row and check its English/Chinese title, description, icon and details for compatibility diagnostics.
 4. Reload or open a new Session to verify tools and skills. A third-party plugin executes Host code: install only verified sources.

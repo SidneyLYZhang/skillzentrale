@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "skillzentrale"
-version = "0.3.0"
+version = "0.3.2"
 dependencies = [
  "clap",
  "serde",

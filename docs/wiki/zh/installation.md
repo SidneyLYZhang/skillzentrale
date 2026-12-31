@@ -2,7 +2,7 @@
 
 ## 从 Release 下载
 
-不需要安装 Rust，也不要从源码构建。打开 [v0.3.0 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.0)，按系统选择：
+不需要安装 Rust，也不要从源码构建。打开 [v0.3.2 Release](https://github.com/SidneyLYZhang/skillzentrale/releases/tag/v0.3.2)，按系统选择：
 
 | 系统/架构 | 归档 |
 | --- | --- |
@@ -27,6 +27,6 @@ Copy-Item .\skillzentrale-x86_64-pc-windows-msvc\skillzentrale.exe "$HOME\.local
 
 ## 验证、升级与卸载
 
-运行 `skillzentrale --version`，应显示 `skillzentrale 0.3.0`；再运行 `skillzentrale --help` 与 `skillzentrale agent scan`。查询不会修改 Agent 目录。
+运行 `skillzentrale --version`，应显示 `skillzentrale 0.3.2`；再运行 `skillzentrale --help` 与 `skillzentrale agent scan`。查询不会修改 Agent 目录。
 
 升级时从较新的 Release 下载对应归档、校验后覆盖旧文件并重新打开终端。卸载只需删除 `~/.local/bin/skillzentrale`（Windows 删除 `skillzentrale.exe`）。技能实体与 `~/.skillzentrale` 状态不会由删除二进制自动清除，按需单独清理。
